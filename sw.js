@@ -4,7 +4,7 @@
  */
 
 // Bump together with the version shown in index.html on each release
-const CACHE_NAME = 'resonance-v1.7.4';
+const CACHE_NAME = 'resonance-v1.8.0';
 
 // Network-first: a slow network falls back to the cache after this long
 const NETWORK_TIMEOUT_MS = 3000;
@@ -48,6 +48,7 @@ const ASSETS = [
   'js/ui/FrequencyReference.js',
   'js/ui/InstrumentGuide.js',
   'js/ui/AudioFileInput.js',
+  'js/ui/AudioTransport.js',
   'js/utils/easing.js',
   'js/utils/math.js',
   'js/utils/ThemeManager.js',

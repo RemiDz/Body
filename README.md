@@ -10,12 +10,18 @@ Node.js 24 is used for the development scripts; the deployed app has no server o
 node scripts/preview.mjs
 ```
 
-Open http://127.0.0.1:3355. Choose **Explore without microphone** to inspect the body, or start listening to grant microphone access. Audio files can also be opened from Settings. Microphone access requires HTTPS or localhost.
+Open http://127.0.0.1:3355. Choose **Explore without microphone** to inspect the body, or start listening to grant microphone access. Open a local audio file with the music-note button beside Settings (or from Settings). Microphone access requires HTTPS or localhost.
 
 - Drag the 3D body to rotate; choose **Front** to restore its initial orientation.
 - Pinch or scroll to zoom. Keyboard controls are arrows, +/− and Home.
 - **Rotate** enables optional slow turning. Reduced-motion preferences disable automatic movement.
 - **2D** returns to the original SVG view. A model or graphics failure automatically uses this view.
+
+## Local audio files
+
+Choose an MP3, WAV or another audio format your browser supports. Use Play if playback does not start automatically. The player shows the file name, current position, duration, Play/Pause/Replay, a seek slider, volume and Change file. Close or the main Stop button ends the file session. Files stay on your device.
+
+Volume changes what you hear without changing the visualization's sensitivity. The session timer and any recording pause with playback; actual silent passages remain part of the recording. Switching tabs or locking the screen pauses the file at its current position; press Play when you return. When a file finishes, Replay starts it again without reloading it.
 
 ## Frequency regions
 
@@ -52,7 +58,7 @@ node scripts/check.mjs
 node scripts/verify-preview.mjs
 ```
 
-The regression suite covers frequency boundaries, low-frequency peak detection, audio cancellation, permission denial, recording silence, view switching, geometry integrity, screenshot inputs and offline behaviour. These tests do not replace browser rendering or physical-device microphone checks.
+The regression suite covers frequency boundaries, low-frequency peak detection, audio cancellation, pause/resume/replay, seek bounds, separate playback volume, file cleanup, permission denial, recording silence and pause timing, view switching, geometry integrity, screenshot inputs and offline behaviour. These tests do not replace browser rendering or physical-device microphone checks.
 
 The [debugging review](docs/debug-review-2026-09-24.md) records verified fixes, remaining validation and improvement opportunities.
 

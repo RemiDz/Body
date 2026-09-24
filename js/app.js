@@ -27,6 +27,7 @@ import { Screenshot } from './ui/Screenshot.js';
 import { FrequencyReference } from './ui/FrequencyReference.js';
 import { InstrumentGuide } from './ui/InstrumentGuide.js';
 import { AudioFileInput } from './ui/AudioFileInput.js';
+import { AudioTransport } from './ui/AudioTransport.js';
 import { syncThemeColors } from './utils/ThemeManager.js';
 
 export class ResonanceApp {
@@ -61,10 +62,14 @@ export class ResonanceApp {
     this.frequencyReference = null;
     this.instrumentGuide = null;
     this.audioFileInput = null;
+    this.filePlayer = null;
     
     // State
     this.isRunning = false;
     this._sessionGeneration = 0;
+    this._filePaused = false;
+    this._fileListeners = [];
+    this._fileResumePending = false;
     this.isInitialized = false;
     this.lastFrameTime = 0;
     this.animationFrame = null;
@@ -155,16 +160,23 @@ export class ResonanceApp {
       this._uiListeners.push({ el: instrumentGuideBtn, event: 'click', handler });
     }
     
-    // Audio file input
+    // Local audio player. Output volume is independent of FFT sensitivity.
+    this.filePlayer = new AudioTransport();
+    this.filePlayer.onToggle = () => this.toggleFilePlayback();
+    this.filePlayer.onSeek = seconds => this.seekFilePlayback(seconds);
+    this.filePlayer.onVolume = volume => this.audioAnalyzer?.setOutputVolume(volume);
+    this.filePlayer.onClose = () => this.stop();
+    this.filePlayer.onChange = () => this.audioFileInput.open();
     this.audioFileInput = new AudioFileInput();
     this.audioFileInput.onFileReady = (audioEl, fileName) => this.startFilePlayback(audioEl, fileName);
-    const audioFileBtn = document.getElementById('audioFileBtn');
-    if (audioFileBtn) {
+    for (const id of ['audioFileBtn', 'openFileBtn']) {
+      const button = document.getElementById(id);
+      if (!button) continue;
       const handler = () => this.audioFileInput.open();
-      audioFileBtn.addEventListener('click', handler);
-      this._uiListeners.push({ el: audioFileBtn, event: 'click', handler });
+      button.addEventListener('click', handler);
+      this._uiListeners.push({ el: button, event: 'click', handler });
     }
-    
+
     // Screenshot button
     const screenshotBtn = document.getElementById('screenshotBtn');
     if (screenshotBtn) {
@@ -263,7 +275,7 @@ export class ResonanceApp {
    * Toggle session recording on/off
    */
   toggleRecording() {
-    if (!this.isRunning) return;
+    if (!this.isRunning || (this._filePaused && !this.sessionRecorder?.isRecording)) return;
     
     if (this.sessionRecorder?.isRecording) {
       // Stop recording and show summary
@@ -285,6 +297,7 @@ export class ResonanceApp {
    */
   async start() {
     if (!this.isInitialized || this.isRunning || this._starting) return;
+    this.filePlayer?.detach();
     this._starting = true;
     const generation = ++this._sessionGeneration;
     const analyzer = new AudioAnalyzer();
@@ -388,15 +401,21 @@ export class ResonanceApp {
    * Detach the file element of the current session, if any
    */
   _releaseFileElement() {
-    if (!this._fileElement) return;
-    if (this._fileEndedHandler) {
-      this._fileElement.removeEventListener('ended', this._fileEndedHandler);
-    }
-    this._fileElement.pause();
+    const audio = this._fileElement;
     this._fileElement = null;
-    this._fileEndedHandler = null;
+    this._fileListeners.forEach(remove => remove());
+    this._fileListeners = [];
+    this.filePlayer?.detach();
+    this._filePaused = false;
+    this._fileResumePending = false;
+    this.controls?.setFilePaused?.(false);
+    if (audio) {
+      audio.pause();
+      // A newly picked file may already belong to AudioFileInput.
+      this.audioFileInput?.release(audio);
+    }
   }
-  
+
   /**
    * Stop audio analysis and visualization
    */
@@ -479,19 +498,22 @@ export class ResonanceApp {
     // iOS Safari: Ensure audio context stays active ('interrupted' is
     // Safari's non-standard state after calls / Siri / other audio)
     const ctxState = this.audioAnalyzer?.audioContext?.state;
-    if ((ctxState === 'suspended' || ctxState === 'interrupted') && !document.hidden) {
+    if ((ctxState === 'suspended' || ctxState === 'interrupted') && !document.hidden && !this._filePaused) {
       this.audioAnalyzer.audioContext.resume().catch(() => {});
     }
     
     // Analyze audio
-    const audioData = this.audioAnalyzer?.analyze();
+    const audioData = this._filePaused
+      ? { isActive: false, dominantDb: -120, dominantFrequency: 0 }
+      : this.audioAnalyzer?.analyze();
     
     if (audioData) {
       // Process through noise gate
-      const gateResult = this.noiseGate?.process(audioData.dominantDb) || { isOpen: audioData.isActive };
+      const gateResult = this._filePaused ? { isOpen: false }
+        : this.noiseGate?.process(audioData.dominantDb) || { isOpen: audioData.isActive };
       
       // Update calibration level tracking
-      this.calibration?.updateLevel(audioData.dominantDb);
+      if (!this._filePaused) this.calibration?.updateLevel(audioData.dominantDb);
       
       if (gateResult.isOpen && audioData.isActive) {
         // Active audio - reset idle timer
@@ -642,87 +664,165 @@ export class ResonanceApp {
    * Start visualization from an audio file
    */
   async startFilePlayback(audioElement, fileName) {
-    if (!this.isInitialized) return;
+    if (!this.isInitialized) { this.audioFileInput?.release(audioElement); return; }
     const stopping = this.stop();
     const stoppedGeneration = this._sessionGeneration;
     await stopping;
-    if (stoppedGeneration !== this._sessionGeneration) return;
+    if (stoppedGeneration !== this._sessionGeneration) {
+      this.audioFileInput?.release(audioElement);
+      return;
+    }
     this._starting = true;
     const generation = ++this._sessionGeneration;
     const analyzer = new AudioAnalyzer();
     this.controls?.hideSettings();
+    this.controls?.hideWelcome?.();
+    this.controls?.hideError?.();
     this.controls?.setState(this.config.states.REQUESTING_MIC);
-    
+    this._fileElement = audioElement;
+    this.filePlayer?.attach(audioElement, fileName);
+    const current = () => generation === this._sessionGeneration && this._fileElement === audioElement;
+    const listen = (event, handler) => {
+      audioElement.addEventListener(event, handler);
+      this._fileListeners.push(() => audioElement.removeEventListener(event, handler));
+    };
+    listen('play', () => { if (current() && this.isRunning) this._syncFilePaused(false); });
+    listen('pause', () => { if (current() && this.isRunning) this._syncFilePaused(true); });
+    listen('ended', () => {
+      if (!current() || !this.isRunning) return;
+      this._syncFilePaused(true);
+      if (this.sessionRecorder?.isRecording) {
+        this.sessionRecorder.stop();
+        this.controls?.setRecordingState(false);
+        const summary = this.sessionRecorder.getSummary();
+        if (summary.totalDurationMs > 5000) this.sessionSummary?.show(summary);
+      }
+    });
+    listen('error', () => {
+      if (current() && this.isRunning) this._failFilePlayback(fileName);
+    });
+
     try {
       this.audioAnalyzer = analyzer;
-      const success = await analyzer.initFromAudioElement(audioElement);
-      if (generation !== this._sessionGeneration) {
-        await analyzer.destroy();
-        return;
-      }
-      if (!success) {
-        throw new Error('Failed to initialize audio from file');
-      }
-      
+      const success = await analyzer.initFromAudioElement(audioElement, this.filePlayer?.volume ?? .7);
+      if (!current()) { await analyzer.destroy(); return; }
+      if (!success) throw new Error('Failed to initialize audio from file');
+      analyzer.setOutputVolume(this.filePlayer?.volume ?? .7);
       this.frequencyMapper = new FrequencyMapper();
-      this.noiseGate = new NoiseGate({
-        threshold: this.calibration?.noiseFloor || -55
-      });
-      
-      // Update SpectrumArc's audioAnalyzer reference
-      if (!this.spectrumArc) {
-        this.spectrumArc = new SpectrumArc('#bodyContainer', analyzer);
-      } else {
-        this.spectrumArc.audioAnalyzer = this.audioAnalyzer;
+      this.noiseGate = new NoiseGate({ threshold: this.calibration?.noiseFloor || -55 });
+      if (!this.spectrumArc) this.spectrumArc = new SpectrumArc('#bodyContainer', analyzer);
+      else {
+        this.spectrumArc.audioAnalyzer = analyzer;
         this.spectrumArc.clearCache();
       }
       this.applySettings(this.calibration?.getSettings() || {});
-      
-      // Start playback before committing to the running state, so an autoplay
-      // or codec rejection can't leave the app stuck "running" (#12)
-      this._fileElement = audioElement;
-      await audioElement.play();
-      if (generation !== this._sessionGeneration) {
-        audioElement.pause();
-        await analyzer.destroy();
-        return;
+
+      // Some browsers need another tap after the native file picker. Retain the
+      // prepared graph in that case, so Play can retry within a user gesture.
+      let needsPlayTap = ['suspended', 'interrupted'].includes(analyzer.audioContext?.state);
+      try { if (!needsPlayTap) await audioElement.play(); }
+      catch (error) {
+        if (error.name !== 'NotAllowedError') throw error;
+        needsPlayTap = true;
       }
-      
+      if (!current()) { audioElement.pause(); await analyzer.destroy(); return; }
       this.isRunning = true;
       this.controls?.onMicrophoneGranted();
       this.lastFrameTime = performance.now();
       this.silenceStartTime = 0;
       this.isIdle = false;
-      
       this.bodyRenderer?.stopIdleAnimation();
       this.wakeLock?.acquire();
       this.sessionTimer?.start();
-      
-      // Stop when this file ends (removed in stop(), so a stale file can't
-      // end a later session)
-      this._fileElement = audioElement;
-      this._fileEndedHandler = () => {
-        if (this._fileElement !== audioElement) return;
-        this.stop();
-        this.controls?.setIdle();
-      };
-      audioElement.addEventListener('ended', this._fileEndedHandler);
-      
+      this.filePlayer?.setReady();
+      this._syncFilePaused(needsPlayTap || Boolean(audioElement.paused || audioElement.ended));
+      if (needsPlayTap) this.filePlayer?.setError('Press Play to start this audio file.');
+      if (this.audioFileInput) this.audioFileInput.isPlaying = !this._filePaused;
       this.animate();
-      console.log('File playback started:', fileName);
-      
     } catch (error) {
-      if (generation !== this._sessionGeneration) return;
+      if (!current()) return;
       console.error('File playback error:', error);
-      audioElement.pause();
-      this._releaseFileElement();
-      this._discardAnalyzer();
-      this.controls?.onMicrophoneError(error);
+      this._failFilePlayback(fileName);
     } finally {
       if (generation === this._sessionGeneration) this._starting = false;
     }
   }
-  
+
+  _failFilePlayback(fileName) {
+    // stop() detaches synchronously; show the file-specific error after that.
+    this.stop();
+    this.filePlayer?.showFailure(fileName,
+      'This file could not be played. Choose another MP3, WAV or supported audio file.');
+  }
+
+  _syncFilePaused(paused) {
+    if (!this.isRunning || !this._fileElement || this._filePaused === paused) return;
+    this._filePaused = paused;
+    if (this.audioFileInput) this.audioFileInput.isPlaying = !paused;
+    this.controls?.setFilePaused?.(paused);
+    if (paused) {
+      this.sessionTimer?.pause();
+      this.sessionRecorder?.pause();
+      this.audioAnalyzer?.suspend();
+      this.wakeLock?.release();
+    } else {
+      if (!this._fileResumePending) this.audioAnalyzer?.resume().catch(() => {});
+      this.sessionTimer?.resume();
+      this.sessionRecorder?.resume();
+      this.lastFrameTime = performance.now();
+      this.wakeLock?.acquire();
+    }
+    this.filePlayer?.render();
+  }
+
+  async toggleFilePlayback() {
+    const audio = this._fileElement, analyzer = this.audioAnalyzer;
+    if (!audio || !analyzer || !this.isRunning || this._fileResumePending) return;
+    if (!audio.paused && !audio.ended) {
+      audio.pause();
+      this._syncFilePaused(true);
+      return;
+    }
+    const generation = this._sessionGeneration;
+    this._fileResumePending = true;
+    this.filePlayer?.clearError();
+    this.filePlayer?.setBusy(true);
+    try {
+      if (audio.ended) { audio.currentTime = 0; analyzer.resetPitchTracking(); }
+      // Call both before awaiting to preserve the browser's user gesture.
+      await Promise.all([analyzer.resume(), audio.play()]);
+      if (generation !== this._sessionGeneration) { audio.pause(); return; }
+      this._syncFilePaused(false);
+    } catch (error) {
+      if (generation !== this._sessionGeneration) return;
+      audio.pause();
+      this._syncFilePaused(true);
+      this.filePlayer?.setError('Playback could not resume. Try Play again, or choose another file.');
+    } finally {
+      if (generation === this._sessionGeneration) {
+        this._fileResumePending = false;
+        this.filePlayer?.setBusy(false);
+      }
+    }
+  }
+
+  seekFilePlayback(seconds) {
+    const audio = this._fileElement;
+    if (!audio || !Number.isFinite(seconds) || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    try {
+      audio.currentTime = Math.max(0, Math.min(audio.duration, seconds));
+      this.audioAnalyzer?.resetPitchTracking();
+      this.frequencyMapper?.reset();
+      this.noiseGate?.reset();
+      this.frequencyDisplay?.reset();
+      this.frequencyReference?.resetTuner();
+      this.filePlayer?.clearError();
+      this.filePlayer?.render();
+    } catch (_) {
+      this.filePlayer?.setError('This file could not seek to that position.');
+    }
+  }
+
   /**
    * Apply a color theme preset
    */
@@ -1024,6 +1124,7 @@ export class ResonanceApp {
     this.frequencyReference?.destroy();
     this.instrumentGuide?.destroy();
     this.audioFileInput?.destroy();
+    this.filePlayer?.destroy();
     this.sessionSummary?.remove();
     // Missing destroy calls (#9)
     this.frequencyDisplay?.destroy?.();
@@ -1053,6 +1154,7 @@ export class ResonanceApp {
     this.frequencyReference = null;
     this.instrumentGuide = null;
     this.audioFileInput = null;
+    this.filePlayer = null;
     
     this.isInitialized = false;
     console.log('App destroyed');
@@ -1076,11 +1178,12 @@ function _addModuleListener(target, event, handler, options) {
 _addModuleListener(document, 'visibilitychange', () => {
   if (document.hidden) {
     if (app.isRunning) {
+      app._fileElement?.pause();
       app.audioAnalyzer?.suspend();
     }
   } else {
-    if (app.isRunning) {
-      app.audioAnalyzer?.resume();
+    if (app.isRunning && !app._filePaused) {
+      app.audioAnalyzer?.resume().catch(() => {});
     }
   }
 });
@@ -1115,6 +1218,7 @@ _addModuleListener(document, 'touchend', (e) => {
 
 // iOS Safari: Resume audio context on any touch/click
 const resumeAudioContext = () => {
+  if (app._filePaused) return;
   const state = app.audioAnalyzer?.audioContext?.state;
   if (state === 'suspended' || state === 'interrupted') {
     app.audioAnalyzer.audioContext.resume().then(() => {

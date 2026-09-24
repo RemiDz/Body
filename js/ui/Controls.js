@@ -374,7 +374,7 @@ export class Controls {
   }
 
   setReady(ready) {
-    for (const button of [this.mainBtn, this.allowMicBtn, document.getElementById('audioFileBtn')]) {
+    for (const button of [this.mainBtn, this.allowMicBtn, document.getElementById('audioFileBtn'), document.getElementById('openFileBtn')]) {
       if (button) button.disabled = !ready;
     }
   }
@@ -410,11 +410,19 @@ export class Controls {
    * Reflect a stop that the app initiated itself (file ended, mic lost)
    */
   setIdle() {
+    this.setFilePaused(false);
     this.setState(this.states.IDLE);
     this.recordBtn?.classList.add('hidden');
     this.setRecordingState(false);
   }
   
+  setFilePaused(paused) {
+    this._filePaused = paused;
+    this.statusIndicator?.classList.toggle('paused', paused);
+    this.statusIndicator?.setAttribute('aria-label', paused ? 'File playback paused' : 'Status');
+    if (this.recordBtn) this.recordBtn.disabled = paused && !this._isRecording;
+  }
+
   handleRetry() {
     this.hideError();
     this.handleStart();
@@ -470,7 +478,9 @@ export class Controls {
    * Set the recording button state (active/inactive)
    */
   setRecordingState(isRecording) {
+    this._isRecording = isRecording;
     if (this.recordBtn) {
+      this.recordBtn.disabled = Boolean(this._filePaused && !isRecording);
       this.recordBtn.classList.toggle('recording', isRecording);
       this.recordBtn.setAttribute('aria-label', isRecording ? 'Stop recording' : 'Record session');
     }
@@ -513,7 +523,7 @@ export class Controls {
   showError(message) {
     if (this.errorOverlay) {
       const msgElement = document.getElementById('errorMessage');
-      if (msgElement) msgElement.innerHTML = message.replace(/\n/g, '<br>');
+      if (msgElement) { msgElement.textContent = message; msgElement.style.whiteSpace = 'pre-line'; }
       this.errorOverlay.classList.remove('hidden');
     }
   }

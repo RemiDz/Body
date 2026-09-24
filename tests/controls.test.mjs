@@ -38,3 +38,14 @@ test('recorded silence stays silent rather than inheriting the previous region',
   assert.deepEqual(history[1].regions, {});
   assert.equal(recorder.activationTime.heart, 16);
 });
+
+test('a paused file allows finishing a recording but prevents starting an empty one', () => {
+  const controls = Object.create(Controls.prototype);
+  const attributes = {};
+  controls.recordBtn = { classList: { toggle() {} }, setAttribute: (name, value) => { attributes[name] = value; } };
+  controls.setRecordingState(true); controls.setFilePaused(true);
+  assert.equal(controls.recordBtn.disabled, false);
+  assert.equal(attributes['aria-label'], 'Stop recording');
+  controls.setRecordingState(false); assert.equal(controls.recordBtn.disabled, true);
+  controls.setFilePaused(false); assert.equal(controls.recordBtn.disabled, false);
+});

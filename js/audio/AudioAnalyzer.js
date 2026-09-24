@@ -15,6 +15,7 @@ export class AudioAnalyzer {
     this.source = null;
     this.stream = null;
     this.gainNode = null;
+    this.outputGainNode = null;
     
     this.frequencyData = null;
     this.timeData = null;
@@ -244,18 +245,16 @@ export class AudioAnalyzer {
   /**
    * Initialize from an audio element (for file playback visualization)
    */
-  async initFromAudioElement(audioElement) {
-    const initializationId = ++this._initializationId;
+  async initFromAudioElement(audioElement, outputVolume = 1) {
+    this._initializationId++;
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!this.audioContext) {
         this.audioContext = new AudioContextClass();
       }
       
-      if (this.audioContext.state === 'suspended') {
-        await this.audioContext.resume();
-        if (initializationId !== this._initializationId) return false;
-      }
+      // A blocked resume() may stay pending until another user gesture. Build
+      // the graph now so the player can enable Play and resume from that tap.
       
       // Stop mic stream if switching from mic to file playback
       if (this.stream) {
@@ -273,6 +272,11 @@ export class AudioAnalyzer {
         this.gainNode = null;
       }
       
+      if (this.outputGainNode) {
+        try { this.outputGainNode.disconnect(); } catch (_) {}
+        this.outputGainNode = null;
+      }
+
       // Reuse existing MediaElementSource if the element was already bound (#3)
       if (this._mediaElementSourceMap.has(audioElement)) {
         this.source = this._mediaElementSourceMap.get(audioElement);
@@ -292,17 +296,20 @@ export class AudioAnalyzer {
         this.analyser.maxDecibels = this.config.maxDecibels;
       }
       
-      // Connect: source → gain → analyser, and source → destination (speakers).
-      // Mic-sensitivity gain only feeds the analyser, so it can't clip playback.
+      // Keep playback volume separate from analysis sensitivity. Muting the
+      // speakers must not mute the visualization (or amplify speaker output).
+      this.outputGainNode = this.audioContext.createGain();
+      this.outputGainNode.gain.value = Number.isFinite(outputVolume) ? clamp(outputVolume, 0, 1) : 1;
       this.source.connect(this.gainNode);
       this.gainNode.connect(this.analyser);
-      this.source.connect(this.audioContext.destination);
+      this.source.connect(this.outputGainNode);
+      this.outputGainNode.connect(this.audioContext.destination);
       
       this.frequencyData = new Float32Array(this.analyser.frequencyBinCount);
       this.timeData = new Float32Array(this.analyser.fftSize);
       
       this.isInitialized = true;
-      this.isActive = true;
+      this.isActive = this.audioContext.state === 'running';
       
       return true;
     } catch (error) {
@@ -316,23 +323,38 @@ export class AudioAnalyzer {
    * Resume audio context (required after user gesture on iOS)
    */
   async resume() {
-    if (!this.isInitialized) return; // Guard against null dereference (#15)
-    if (this.audioContext && this.audioContext.state === 'suspended') {
-      await this.audioContext.resume();
-    }
+    const context = this.audioContext, initializationId = this._initializationId;
+    const activityId = this._activityId;
+    if (!this.isInitialized || !context) return false;
+    if (context.state === 'suspended' || context.state === 'interrupted') await context.resume();
+    if (initializationId !== this._initializationId || context !== this.audioContext || activityId !== this._activityId) return false;
     this.isActive = true;
+    return true;
   }
-  
-  /**
-   * Suspend audio analysis
-   */
+
+  /** Suspend without leaving an unhandled rejection if Stop closes the context. */
   suspend() {
-    if (this.audioContext) {
-      this.audioContext.suspend();
-    }
+    this._activityId = (this._activityId || 0) + 1;
     this.isActive = false;
+    if (this.audioContext && this.audioContext.state !== 'closed') {
+      this.audioContext.suspend().catch(() => {});
+    }
   }
-  
+
+  setOutputVolume(value) {
+    if (!this.outputGainNode || !Number.isFinite(value)) return;
+    const now = this.audioContext.currentTime;
+    this.outputGainNode.gain.cancelScheduledValues(now);
+    this.outputGainNode.gain.setTargetAtTime(clamp(value, 0, 1), now, .015);
+  }
+
+  resetPitchTracking() {
+    this.lastFundamental = 0;
+    this.fundamentalConfidence = 0;
+    this.harmonicProfile = [];
+    this.prevRMS = 0;
+  }
+
   /**
    * Set gain/sensitivity
    */
@@ -878,6 +900,11 @@ export class AudioAnalyzer {
       try { this.gainNode.disconnect(); } catch (_) {}
     }
     
+    if (this.outputGainNode) {
+      try { this.outputGainNode.disconnect(); } catch (_) {}
+      this.outputGainNode = null;
+    }
+
     // Remove track ended listener before stopping stream
     if (this.stream && this._trackEndedHandler) {
       const track = this.stream.getAudioTracks()[0];

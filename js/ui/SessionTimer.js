@@ -1,72 +1,58 @@
-/**
- * Resonance Body Map - Session Timer
- * Displays elapsed time since listening started
- */
-
+/** Active session duration; manual file pauses are excluded. */
 export class SessionTimer {
   constructor() {
     this.startTime = 0;
+    this.elapsedMs = 0;
     this.isRunning = false;
-    this.element = null;
     this.intervalId = null;
-    this.createUI();
-  }
-
-  createUI() {
     this.element = document.createElement('div');
     this.element.className = 'session-timer';
+    this.element.id = 'sessionTimer';
     this.element.setAttribute('aria-label', 'Session duration');
     this.element.textContent = '0:00';
     this.element.style.opacity = '0';
-
-    // Insert before controls
     const controls = document.querySelector('.controls');
-    if (controls) {
-      controls.parentNode.insertBefore(this.element, controls);
-    }
+    if (controls) controls.parentNode.insertBefore(this.element, controls);
   }
 
   start() {
-    // Defensively clear any existing interval
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
-      this.intervalId = null;
-    }
+    this.stop();
+    this.elapsedMs = 0;
+    this.element.style.opacity = '1';
+    this.resume();
+  }
+
+  resume() {
+    if (this.isRunning) return;
     this.startTime = performance.now();
     this.isRunning = true;
-    this.element.style.opacity = '1';
+    this.tick();
     this.intervalId = setInterval(() => this.tick(), 1000);
   }
 
-  stop() {
+  pause() {
+    if (this.isRunning) this.elapsedMs += performance.now() - this.startTime;
     this.isRunning = false;
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
-      this.intervalId = null;
-    }
+    if (this.intervalId) clearInterval(this.intervalId);
+    this.intervalId = null;
+    this.tick();
   }
+
+  stop() { this.pause(); }
 
   reset() {
-    this.stop();
-    this.element.textContent = '0:00';
-    this.element.style.opacity = '0';
-  }
-
-  tick() {
-    if (!this.isRunning) return;
-    const elapsed = Math.floor((performance.now() - this.startTime) / 1000);
-    const mins = Math.floor(elapsed / 60);
-    const secs = elapsed % 60;
-    this.element.textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+    this.stop(); this.elapsedMs = 0;
+    this.element.textContent = '0:00'; this.element.style.opacity = '0';
   }
 
   getElapsedSeconds() {
-    if (!this.isRunning) return 0;
-    return Math.floor((performance.now() - this.startTime) / 1000);
+    return Math.floor((this.elapsedMs + (this.isRunning ? performance.now() - this.startTime : 0)) / 1000);
   }
 
-  destroy() {
-    this.stop();
-    this.element?.remove();
+  tick() {
+    const elapsed = this.getElapsedSeconds();
+    this.element.textContent = Math.floor(elapsed / 60) + ':' + String(elapsed % 60).padStart(2, '0');
   }
+
+  destroy() { this.stop(); this.element.remove(); }
 }

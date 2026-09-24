@@ -29,28 +29,55 @@ export class SessionRecorder {
       this.peakIntensity[name] = 0;
     }
     this.frequencyHistory = [];
-    this.lastSampleTime = 0;
+    this.lastSampleTime = -this.sampleInterval;
+    this.pausedMs = 0;
+    this.pausedAt = null;
+    this.stopTime = null;
+    this.isPaused = false;
   }
 
   start() {
     this.reset();
     this.startTime = performance.now();
-    this.stopTime = 0;
+    this.stopTime = null;
     this.isRecording = true;
   }
 
+  pause() {
+    if (!this.isRecording || this.isPaused) return;
+    this.pausedAt = performance.now();
+    this.isPaused = true;
+  }
+
+  resume() {
+    if (!this.isRecording || !this.isPaused) return;
+    this.pausedMs += performance.now() - this.pausedAt;
+    this.pausedAt = null;
+    this.isPaused = false;
+  }
+
   stop() {
+    if (!this.isRecording) return;
+    this.stopTime = performance.now();
+    if (this.isPaused) this.pausedMs += this.stopTime - this.pausedAt;
+    this.pausedAt = null;
+    this.isPaused = false;
     this.isRecording = false;
-    this.stopTime = performance.now(); // Record actual stop time (#19)
+  }
+
+  getActiveElapsed() {
+    const end = this.stopTime ?? performance.now();
+    const currentPause = this.isPaused ? end - this.pausedAt : 0;
+    return Math.max(0, end - this.startTime - this.pausedMs - currentPause);
   }
 
   /**
    * Called each frame with current intensities and frequency
    */
   record(intensities, dominantFrequency, deltaTime) {
-    if (!this.isRecording) return;
+    if (!this.isRecording || this.isPaused) return;
 
-    const now = performance.now();
+    const now = this.getActiveElapsed();
 
     // Accumulate activation time
     for (const [name, intensity] of Object.entries(intensities)) {
@@ -70,7 +97,7 @@ export class SessionRecorder {
         snapshot[name] = Math.round(intensity * 100) / 100;
       }
       this.frequencyHistory.push({
-        time: now - this.startTime,
+        time: now,
         frequency: dominantFrequency || 0,
         regions: snapshot
       });
@@ -82,9 +109,7 @@ export class SessionRecorder {
    * Get session summary data
    */
   getSummary() {
-    // Use recorded stop time if available, otherwise now (#19)
-    const endTime = this.stopTime || performance.now();
-    const totalTime = endTime - this.startTime;
+    const totalTime = this.getActiveElapsed();
     const regionNames = Object.keys(this.regions);
 
     // Calculate percentages
