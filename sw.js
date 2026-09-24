@@ -4,7 +4,7 @@
  */
 
 // Bump together with the version shown in index.html on each release
-const CACHE_NAME = 'resonance-v1.7.2';
+const CACHE_NAME = 'resonance-v1.7.3';
 
 // Network-first: a slow network falls back to the cache after this long
 const NETWORK_TIMEOUT_MS = 3000;

@@ -23,7 +23,7 @@ test('the body is a bounded, finite 3D mesh within the mobile triangle budget', 
     }
     return max - min;
   });
-  assert.ok(extents[0] > .65 && extents[0] < .9);
+  assert.ok(extents[0] > .45 && extents[0] < .9);
   assert.ok(extents[1] > 1.7 && extents[1] < 1.9);
   assert.ok(extents[2] > .16 && extents[2] < .4, 'body has actual depth');
 });

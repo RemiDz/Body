@@ -74,6 +74,13 @@ export class Body3DRenderer {
     geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
     geometry.translate(0, -.90, 0);
     geometry.computeBoundingSphere();
+    // Draw the nearest outer surface into depth first. The translucent colour pass
+    // then cannot reveal the enclosed mouth/eye cavities through the face.
+    const outerSurface = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      colorWrite: false, depthWrite: true, side: THREE.FrontSide,
+    }));
+    outerSurface.renderOrder = 0;
+    this.body.add(outerSurface);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         energy: { value: new Float32Array(7) },
@@ -92,7 +99,7 @@ export class Body3DRenderer {
       // A translucent contour surface avoids the shiny, skin-like mannequin appearance.
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       fragmentShader: `uniform float energy[7]; uniform vec3 colours[7]; uniform vec3 centres[7];
         uniform float lightMode;
         varying vec3 localPosition; varying vec3 viewNormal; varying vec3 viewDirection;
@@ -125,7 +132,9 @@ export class Body3DRenderer {
           #include <colorspace_fragment>
         }`,
     });
-    this.body.add(new THREE.Mesh(geometry, this.material));
+    const surface = new THREE.Mesh(geometry, this.material);
+    surface.renderOrder = 1;
+    this.body.add(surface);
     const beadGeometry = new THREE.SphereGeometry(.009, 12, 8);
     this.beads = Object.entries(BODY_POINTS).map(([name, point]) => {
       const material = new THREE.MeshBasicMaterial({ color: FREQUENCY_REGIONS[name].glowHex,

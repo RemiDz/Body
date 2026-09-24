@@ -49,43 +49,56 @@ for (const line of adultTarget.split(/\r?\n/)) {
 const ids = [...new Set(faces.flat())];
 const remap = new Map(ids.map((id, i) => [id, i]));
 const average = list => [0, 1, 2].map(axis => list.reduce((sum, id) => sum + vertices[id][axis], 0) / list.length);
-const descends = (name, ancestor) => {
-  while (name) { if (name === ancestor) return true; name = rig.bones[name]?.parent; }
-  return false;
-};
-const totalWeight = new Float64Array(vertices.length);
-for (const entries of Object.values(weights)) for (const [id, weight] of entries) totalWeight[id] += weight;
-const posed = vertices.map(p => [...p]);
+// Bake a calm standing pose with the source rig's weights. The arms hang closer
+// to the torso, fingers rest together, and the feet sit approximately under the hips.
+const unit = vector => { const length = Math.hypot(...vector); return vector.map(v => v / length); };
+const bonePoint = (name, end = 'head') => average(rig.joints[rig.bones[name][end]]);
+const boneDirection = name => unit(bonePoint(name, 'tail').map((v, i) => v - bonePoint(name)[i]));
+const poses = new Map();
+function rotation(name, axis, angle) {
+  const list = poses.get(name) || [];
+  list.push({ pivot: bonePoint(name), axis: unit(axis), angle }); poses.set(name, list);
+}
+function aim(name, direction, strength) {
+  const from = boneDirection(name), to = unit(from.map((v, i) => v * (1 - strength) + direction[i] * strength));
+  const axis = [from[1] * to[2] - from[2] * to[1], from[2] * to[0] - from[0] * to[2], from[0] * to[1] - from[1] * to[0]];
+  if (Math.hypot(...axis) < 0.0001) return;
+  rotation(name, axis, Math.acos(Math.max(-1, Math.min(1, from.reduce((sum, v, i) => sum + v * to[i], 0)))));
+}
 for (const side of ['L', 'R']) {
-  const shoulder = average(rig.joints[rig.bones['upperarm01.' + side].head]);
-  const elbow = average(rig.joints[rig.bones['lowerarm01.' + side].head]);
-  const upper = new Float64Array(vertices.length), lower = new Float64Array(vertices.length);
-  for (const [name, entries] of Object.entries(weights)) {
-    for (const [id, weight] of entries) {
-      if (descends(name, 'upperarm01.' + side)) upper[id] += weight;
-      if (descends(name, 'lowerarm01.' + side)) lower[id] += weight;
-    }
+  const sign = side === 'L' ? 1 : -1;
+  poses.set('clavicle.' + side, [{ offset: [0, -.10, 0] }]);
+  rotation('upperarm01.' + side, [0, 0, 1], -sign * .52);
+  rotation('lowerarm01.' + side, [1, 0, 0], .62);
+  rotation('wrist.' + side, [1, 0, 0], .28);
+  // Bring the legs inward and counter-rotate the feet so their soles stay level.
+  rotation('upperleg01.' + side, [0, 0, 1], -sign * .08);
+  rotation('foot.' + side, [0, 0, 1], sign * .08);
+  const relaxedDirection = boneDirection('finger3-1.' + side);
+  for (const finger of [2, 3, 4, 5]) aim('finger' + finger + '-1.' + side, relaxedDirection, .65);
+  aim('finger1-1.' + side, relaxedDirection, .48);
+}
+function transform(point, operation) {
+  if (operation.offset) return point.map((v, i) => v + operation.offset[i]);
+  const { pivot, axis: a, angle } = operation;
+  const p = point.map((v, i) => v - pivot[i]);
+  const dot = p.reduce((sum, v, i) => sum + v * a[i], 0), c = Math.cos(angle), s = Math.sin(angle);
+  const cross = [a[1] * p[2] - a[2] * p[1], a[2] * p[0] - a[0] * p[2], a[0] * p[1] - a[1] * p[0]];
+  return p.map((v, i) => pivot[i] + v * c + cross[i] * s + a[i] * dot * (1 - c));
+}
+const posed = vertices.map(() => [0, 0, 0]), totalWeight = new Float64Array(vertices.length);
+for (const [bone, entries] of Object.entries(weights)) {
+  const operations = [];
+  for (let ancestor = bone; ancestor; ancestor = rig.bones[ancestor]?.parent) {
+    operations.push(...(poses.get(ancestor) || []));
   }
-  // Lower the shoulders by 20 degrees and relax the forward bend of the elbows.
-  // Bake the weighted pose once; no skeleton or deformation runs on the visitor's device.
-  const angle = (side === 'L' ? -1 : 1) * .35;
-  const rotateShoulder = p => {
-    const x = p[0] - shoulder[0], y = p[1] - shoulder[1];
-    return [shoulder[0] + x * Math.cos(angle) - y * Math.sin(angle),
-      shoulder[1] + x * Math.sin(angle) + y * Math.cos(angle), p[2]];
-  };
-  const rotateElbow = p => {
-    const y = p[1] - elbow[1], z = p[2] - elbow[2];
-    return [p[0], elbow[1] + y * Math.cos(.48) - z * Math.sin(.48),
-      elbow[2] + y * Math.sin(.48) + z * Math.cos(.48)];
-  };
-  for (const id of ids) {
-    if (!upper[id]) continue;
-    const p = vertices[id], u = upper[id] / totalWeight[id], l = lower[id] / totalWeight[id];
-    const a = rotateShoulder(p), b = rotateShoulder(rotateElbow(p));
-    posed[id] = p.map((value, axis) => value * (1 - u) + a[axis] * (u - l) + b[axis] * l);
+  for (const [id, weight] of entries) {
+    const point = operations.reduce(transform, vertices[id]);
+    for (let axis = 0; axis < 3; axis++) posed[id][axis] += point[axis] * weight;
+    totalWeight[id] += weight;
   }
 }
+for (const id of ids) posed[id] = totalWeight[id] ? posed[id].map(v => v / totalWeight[id]) : vertices[id];
 const bottom = Math.min(...ids.map(id => posed[id][1]));
 const top = Math.max(...ids.map(id => posed[id][1]));
 const points = ids.map(id => posed[id].map((value, axis) =>
