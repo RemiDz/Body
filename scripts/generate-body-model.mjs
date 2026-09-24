@@ -103,6 +103,24 @@ const bottom = Math.min(...ids.map(id => posed[id][1]));
 const top = Math.max(...ids.map(id => posed[id][1]));
 const points = ids.map(id => posed[id].map((value, axis) =>
   (value - (axis === 1 ? bottom : axis === 2 ? .25 : 0)) * 1.8 / (top - bottom)));
+// A neutral resting expression: ease the brow ridge and downturned lip corners.
+// Millimetre-scale, smooth displacements affect only the front of the face;
+// the accepted body coordinates and standing pose stay unchanged.
+const smooth = (low, high, value) => {
+  const t = Math.max(0, Math.min(1, (value - low) / (high - low)));
+  return t * t * (3 - 2 * t);
+};
+for (const point of points) {
+  const [x, y, z] = point, ax = Math.abs(x);
+  const face = smooth(1.590, 1.605, y) * smooth(.075, .108, z);
+  if (!face) continue;
+  const patch = (cx, cy, sx, sy) => Math.exp(-.5 * (((ax - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
+  const innerBrow = patch(.018, 1.710, .018, .018);
+  const browRidge = patch(.030, 1.709, .023, .014);
+  const mouthCorner = patch(.024, 1.620, .011, .018) * smooth(.010, .020, ax);
+  point[1] += face * (.004 * innerBrow + .004 * mouthCorner);
+  point[2] -= face * .002 * browRidge;
+}
 const triangles = [];
 for (const face of faces) for (let j = 1; j < face.length - 1; j++) {
   triangles.push([face[0], face[j], face[j + 1]].map(id => remap.get(id)));

@@ -1,6 +1,6 @@
 # Sonolux debugging and 3D preview
 
-Status: local v1.7.3 preview. Not published. The existing live app remains unchanged.
+Status: local v1.7.4 preview. Not published. The existing live app remains unchanged.
 
 ## Confirmed defects fixed
 
@@ -19,7 +19,7 @@ Status: local v1.7.3 preview. Not published. The existing live app remains uncha
 
 ## 3D implementation
 
-The body uses MakeHuman Community’s detailed CC0 human surface, with a sculpted face, ears, separate fingers and toes. The adult proportion target reduces the original chest/hip emphasis, and a translucent blue surface with subtle contour lines replaces the solid mannequin material. Specular highlights are removed. Its calm standing pose is baked from the original rig weights: shoulders lowered, hands hanging beside the thighs, reduced finger spread, and feet closer together. A depth prepass hides internal mouth/eye cavities that otherwise appear through a translucent face. Helper meshes are removed and the body is normalized to 1.8 metres. The final asset has 13,380 vertices and 26,756 triangles and is 642,208 bytes. It is an artistic sound visualization, not a medical model. Source revision, licence and adaptations are documented in `assets/THIRD_PARTY.md`.
+The body uses MakeHuman Community’s detailed CC0 human surface, with a sculpted face, ears, separate fingers and toes. The adult proportion target reduces the original chest/hip emphasis, and a translucent blue surface with subtle contour lines replaces the solid mannequin material. Specular highlights are removed. Its calm standing pose is baked from the original rig weights: shoulders lowered, hands hanging beside the thighs, reduced finger spread, and feet closer together. A depth prepass hides internal mouth/eye cavities that otherwise appear through a translucent face. A localized facial refinement eases the brow ridge and downturned mouth corners; the maximum displacement is 4.31 mm and no coordinates below the face changed. Helper meshes are removed and the body is normalized to 1.8 metres. The final asset has 13,380 vertices and 26,756 triangles and is 642,208 bytes. It is an artistic sound visualization, not a medical model. Source revision, licence and adaptations are documented in `assets/THIRD_PARTY.md`.
 
 Drag or use arrow keys to turn it, pinch/scroll or use +/− to zoom, and choose Front or press Home to reset. Rotate offers optional slow automatic turning. Reduced-motion preferences suppress automatic movement. The 2D view remains available, and graphics/model failures return to it without stopping the audio session.
 
