@@ -278,10 +278,11 @@ export class AudioAnalyzer {
         this.analyser.maxDecibels = this.config.maxDecibels;
       }
       
-      // Connect: source → gain → analyser, and gain → destination (speakers)
+      // Connect: source → gain → analyser, and source → destination (speakers).
+      // Mic-sensitivity gain only feeds the analyser, so it can't clip playback.
       this.source.connect(this.gainNode);
       this.gainNode.connect(this.analyser);
-      this.gainNode.connect(this.audioContext.destination);
+      this.source.connect(this.audioContext.destination);
       
       this.frequencyData = new Float32Array(this.analyser.frequencyBinCount);
       this.timeData = new Float32Array(this.analyser.fftSize);

@@ -364,12 +364,15 @@ export class Controls {
   handleMainClick() {
     if (this.currentState === this.states.LISTENING) {
       this.handleStop();
-    } else if (this.currentState === this.states.IDLE) {
+    } else if (this.currentState === this.states.IDLE || this.currentState === this.states.ERROR) {
+      this.hideError();
       this.handleStart();
     }
   }
   
   handleStart() {
+    // Ignore repeat taps while a start is already in flight
+    if (this.currentState === this.states.REQUESTING_MIC) return;
     console.log('Controls: handleStart called');
     this.setState(this.states.REQUESTING_MIC);
     
@@ -389,6 +392,15 @@ export class Controls {
     this.recordBtn?.classList.add('hidden');
     this.setRecordingState(false);
     if (this.onStop) this.onStop();
+  }
+  
+  /**
+   * Reflect a stop that the app initiated itself (file ended, mic lost)
+   */
+  setIdle() {
+    this.setState(this.states.IDLE);
+    this.recordBtn?.classList.add('hidden');
+    this.setRecordingState(false);
   }
   
   handleRetry() {

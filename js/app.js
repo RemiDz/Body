@@ -275,7 +275,8 @@ class ResonanceApp {
    * Start audio analysis and visualization
    */
   async start() {
-    if (this.isRunning) return;
+    if (this.isRunning || this._starting) return;
+    this._starting = true;
     
     let initError = null;
     
@@ -292,6 +293,7 @@ class ResonanceApp {
           // Mic track was killed (e.g., iOS background) — stop gracefully
           console.warn('Audio stream ended, stopping visualization');
           this.stop();
+          this.controls?.setIdle();
           this.controls?.onMicrophoneError(
             new Error('Microphone was disconnected. Tap "Begin Listening" to restart.')
           );
@@ -350,8 +352,33 @@ class ResonanceApp {
       
     } catch (error) {
       console.error('Start error:', error);
+      this._discardAnalyzer();
       this.controls?.onMicrophoneError(error);
+    } finally {
+      this._starting = false;
     }
+  }
+  
+  /**
+   * Tear down a half-initialised analyzer after a failed start
+   */
+  _discardAnalyzer() {
+    const analyzer = this.audioAnalyzer;
+    this.audioAnalyzer = null;
+    analyzer?.destroy?.().catch?.(() => {});
+  }
+  
+  /**
+   * Detach the file element of the current session, if any
+   */
+  _releaseFileElement() {
+    if (!this._fileElement) return;
+    if (this._fileEndedHandler) {
+      this._fileElement.removeEventListener('ended', this._fileEndedHandler);
+    }
+    this._fileElement.pause();
+    this._fileElement = null;
+    this._fileEndedHandler = null;
   }
   
   /**
@@ -382,11 +409,20 @@ class ResonanceApp {
       }
     }
     
-    // Clean up audio (await close to avoid race condition on re-init - #11)
-    if (this.audioAnalyzer) {
-      await this.audioAnalyzer.destroy();
-      this.audioAnalyzer = null;
+    // A file keeps playing into the closed context otherwise, and its 'ended'
+    // event would later stop whatever session is running then
+    this._releaseFileElement();
+    
+    // Clean up audio (await close to avoid race condition on re-init - #11).
+    // Detach first: a new start() during the await must keep its own analyzer.
+    const analyzer = this.audioAnalyzer;
+    this.audioAnalyzer = null;
+    if (analyzer) {
+      await analyzer.destroy();
     }
+    
+    // A new session started while we were closing — don't reset it
+    if (this.isRunning) return;
     
     // Reset visuals
     this.bodyRenderer?.reset();
@@ -584,6 +620,9 @@ class ResonanceApp {
    * Start visualization from an audio file
    */
   async startFilePlayback(audioElement, fileName) {
+    if (this._starting) return;
+    this._starting = true;
+    
     // Stop any current session and await AudioContext close (#11)
     if (this.isRunning) {
       await this.stop();
@@ -610,6 +649,10 @@ class ResonanceApp {
         this.spectrumArc.clearCache();
       }
       
+      // Start playback before committing to the running state, so an autoplay
+      // or codec rejection can't leave the app stuck "running" (#12)
+      await audioElement.play();
+      
       this.isRunning = true;
       this.lastFrameTime = performance.now();
       this.silenceStartTime = 0;
@@ -619,20 +662,26 @@ class ResonanceApp {
       this.wakeLock?.acquire();
       this.sessionTimer?.start();
       
-      // Start playback - await to handle autoplay failures (#12)
-      await audioElement.play();
-      
-      // Stop when audio ends
-      audioElement.addEventListener('ended', () => {
+      // Stop when this file ends (removed in stop(), so a stale file can't
+      // end a later session)
+      this._fileElement = audioElement;
+      this._fileEndedHandler = () => {
+        if (this._fileElement !== audioElement) return;
         this.stop();
-      }, { once: true });
+        this.controls?.setIdle();
+      };
+      audioElement.addEventListener('ended', this._fileEndedHandler);
       
       this.animate();
       console.log('File playback started:', fileName);
       
     } catch (error) {
       console.error('File playback error:', error);
+      audioElement.pause();
+      this._discardAnalyzer();
       this.controls?.onMicrophoneError(error);
+    } finally {
+      this._starting = false;
     }
   }
   
