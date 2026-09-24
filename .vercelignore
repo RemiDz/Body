@@ -1,0 +1,6 @@
+.env*
+.vercel
+.git
+deploy.sh
+deploy.bat
+*.md

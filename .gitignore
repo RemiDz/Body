@@ -16,3 +16,5 @@ npm-debug.log*
 # Temporary files
 *.tmp
 .cache/
+.vercel
+.env*
