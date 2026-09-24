@@ -258,9 +258,7 @@ export class BodyRenderer {
       const styles = glowEngine.getGlowStyles(regionName);
       
       // Apply filter (multi-layer glow) - keeps existing opacity from setRegionIntensity
-      if (styles.filter && styles.filter !== 'none') {
-        element.style.filter = styles.filter;
-      }
+      element.style.filter = styles.filter && styles.filter !== 'none' ? styles.filter : '';
       
       // Apply subtle scale transform for breathing effect
       if (styles.transform) {
@@ -339,8 +337,13 @@ export class BodyRenderer {
     for (const element of Object.values(this.energyElements)) {
       if (element) {
         element.style.opacity = '0';
+        element.style.filter = '';
+        element.style.transform = '';
       }
     }
+    
+    // Reset spine lines and nodes (otherwise they stay lit and flowing after stop)
+    this.updateSpineLines({});
     
     // Reset all organ elements
     for (const organs of Object.values(this.organElements)) {
@@ -359,25 +362,22 @@ export class BodyRenderer {
     const energyEl = this.energyElements[regionName];
     if (!energyEl || !this.svgElement) return null;
     
-    // Get SVG viewBox
-    const viewBox = this.svgElement.viewBox.baseVal;
-    const svgRect = this.svgElement.getBoundingClientRect();
-    
-    // Get element bounding box in SVG coordinates
+    // Map the SVG bbox through the screen CTM: accounts for the viewBox origin
+    // and the preserveAspectRatio letterboxing (the old per-axis scale didn't).
+    const ctm = energyEl.getScreenCTM();
+    if (!ctm) return null;
     const bbox = energyEl.getBBox();
+    const toScreen = (x, y) => new DOMPoint(x, y).matrixTransform(ctm);
+    const p1 = toScreen(bbox.x, bbox.y);
+    const p2 = toScreen(bbox.x + bbox.width, bbox.y + bbox.height);
     
-    // Calculate scale factors
-    const scaleX = svgRect.width / viewBox.width;
-    const scaleY = svgRect.height / viewBox.height;
-    
-    // Convert to screen coordinates
     return {
-      x: svgRect.left + bbox.x * scaleX,
-      y: svgRect.top + bbox.y * scaleY,
-      width: bbox.width * scaleX,
-      height: bbox.height * scaleY,
-      centerX: svgRect.left + (bbox.x + bbox.width / 2) * scaleX,
-      centerY: svgRect.top + (bbox.y + bbox.height / 2) * scaleY
+      x: p1.x,
+      y: p1.y,
+      width: p2.x - p1.x,
+      height: p2.y - p1.y,
+      centerX: (p1.x + p2.x) / 2,
+      centerY: (p1.y + p2.y) / 2
     };
   }
   

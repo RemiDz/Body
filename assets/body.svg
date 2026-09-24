@@ -9,12 +9,12 @@
     /* Light mode overrides */
     .light-theme #body-outline { stroke: rgba(50,40,70,0.3) !important; fill: rgba(50,40,70,0.05) !important; }
     .light-theme #skeletal-layer path, .light-theme #skeletal-layer circle { stroke: rgba(50,40,70,0.15) !important; fill: rgba(50,40,70,0.1) !important; }
-    .light-theme .organ { stroke-opacity: 0.35 !important; fill-opacity: 0.08 !important; }
+    .light-theme .organ { stroke-opacity: 0.35; fill-opacity: 0.08; }
     .light-theme .chakra-label { fill-opacity: 0.9 !important; }
     .light-theme .organ-label { fill-opacity: 0.8 !important; }
     /* Energy spine lines in light mode */
-    .light-theme .energy-spine-line { opacity: 0.08 !important; }
-    .light-theme .energy-spine-node { opacity: 0.15 !important; }
+    .light-theme .energy-spine-line { opacity: 0.08; }
+    .light-theme .energy-spine-node { opacity: 0.15; }
   </style>
   
   <defs>

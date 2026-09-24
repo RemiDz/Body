@@ -50,9 +50,8 @@ export class GlowEngine {
       const state = this.glowStates[regionName];
       if (!state) continue;
       
-      // Apply GlowEngine's own intensity multiplier (#26)
-      const multiplier = this.config.glowIntensityMultiplier || 1;
-      state.intensity = clamp(targetIntensity * multiplier, 0, 1);
+      // FrequencyMapper already applies glowIntensityMultiplier
+      state.intensity = clamp(targetIntensity, 0, 1);
       
       // Update pulse phase for subtle animation
       if (state.intensity > 0.1) {

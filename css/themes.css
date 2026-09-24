@@ -213,8 +213,8 @@
 
 /* All organs - keep their colors but make visible on light */
 .light-theme .organ-group .organ {
-  stroke-opacity: 0.4 !important;
-  fill-opacity: 0.08 !important;
+  stroke-opacity: 0.4;
+  fill-opacity: 0.08;
 }
 
 .light-theme .organ-group path:not(.organ) {
@@ -222,7 +222,7 @@
 }
 
 /* Energy regions - semi-transparent ellipses */
-.light-theme #energy-regions ellipse {
+.light-theme #energy-layer ellipse {
   stroke-opacity: 0.2 !important;
   fill-opacity: 0.06 !important;
 }

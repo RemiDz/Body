@@ -376,8 +376,14 @@ body {
 }
 
 .energy-layer {
-  opacity: 0;
   pointer-events: none;
+}
+
+/* Ellipses start hidden; setRegionIntensity / idle breathing drive them.
+   (The layer itself must stay visible, or no glow shows while listening.) */
+.energy-layer ellipse,
+.energy-spine-node {
+  transform-box: fill-box;
 }
 
 .energy-layer ellipse {

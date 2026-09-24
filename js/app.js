@@ -226,6 +226,9 @@ class ResonanceApp {
     
     // Resonance rings visualization
     this.resonanceRings = new ResonanceRings('#bodyContainer');
+    
+    // Overlays exist now; share real region positions with them
+    this.cacheRegionBounds();
   }
   
   /**
@@ -394,10 +397,8 @@ class ResonanceApp {
     this.noiseGate?.reset();
     
     // Clear overlay visualizations (these would freeze on screen otherwise)
-    this.harmonicCascade?.update(null, 0, 0);
-    this.harmonicCascade?.render();
-    this.cymaticsOverlay?.update(0, 0, null, 0);
-    this.cymaticsOverlay?.render();
+    this.harmonicCascade?.reset();
+    this.cymaticsOverlay?.reset();
     this.harmonicLines?.clear();
     this.resonanceRings?.clear();
     this.spectrumArc?.clear();
@@ -546,6 +547,10 @@ class ResonanceApp {
         const decayedIntensities = this.frequencyMapper.update(null, deltaTime);
         this.glowEngine.update(decayedIntensities, deltaTime);
         this.bodyRenderer?.setAllRegions(decayedIntensities);
+        this.bodyRenderer?.applyGlowStyles(this.glowEngine);
+        
+        // Let live particles age out instead of freezing mid-air (no new spawns)
+        this.particleSystem?.update({}, this.regionBounds, deltaTime, 0);
         
         // Hide frequency display
         if (!this.frequencyMapper.isAnyActive(0.1)) {
@@ -683,6 +688,24 @@ class ResonanceApp {
       const bounds = this.bodyRenderer?.getRegionBounds(regionName);
       if (bounds) {
         this.regionBounds[regionName] = bounds;
+      }
+    }
+    
+    // Canvas overlays cover .body-container and place things by fraction of it;
+    // give them the real chakra positions instead of hard-coded guesses.
+    const container = document.getElementById('bodyContainer');
+    const rect = container?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const positions = {};
+      for (const [name, b] of Object.entries(this.regionBounds)) {
+        positions[name] = {
+          x: (b.centerX - rect.left) / rect.width,
+          y: (b.centerY - rect.top) / rect.height
+        };
+      }
+      if (Object.keys(positions).length === Object.keys(FREQUENCY_REGIONS).length) {
+        if (this.harmonicCascade) this.harmonicCascade.regionPositions = positions;
+        if (this.cymaticsOverlay) this.cymaticsOverlay.regionPositions = positions;
       }
     }
   }

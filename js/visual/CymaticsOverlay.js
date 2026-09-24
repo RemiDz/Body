@@ -309,6 +309,19 @@ export class CymaticsOverlay {
   }
   
   /**
+   * Clear immediately (on stop)
+   */
+  reset() {
+    this.currentAmplitude = 0;
+    this.targetAmplitude = 0;
+    this.currentFrequency = 0;
+    this.targetFrequency = 0;
+    if (this.ctx) {
+      this.ctx.clearRect(0, 0, this.width, this.height);
+    }
+  }
+  
+  /**
    * Enable/disable
    */
   setEnabled(enabled) {

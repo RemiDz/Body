@@ -191,12 +191,14 @@ export class HarmonicCascade {
     for (const newCascade of newCascades) {
       const existing = this.cascadeLines.find(c => c.from === newCascade.from && c.to === newCascade.to);
       if (!existing) {
+        // Start partway in, or the fade-out filter below drops it at opacity 0
+        newCascade.opacity = lerp(0, newCascade.targetOpacity, Math.min(1, fadeSpeed));
         this.cascadeLines.push(newCascade);
       }
     }
     
-    // Remove fully faded cascades
-    this.cascadeLines = this.cascadeLines.filter(c => c.opacity > 0.01);
+    // Remove fully faded cascades (keep ones still fading in)
+    this.cascadeLines = this.cascadeLines.filter(c => c.opacity > 0.01 || c.targetOpacity > 0.01);
   }
   
   /**
@@ -328,6 +330,16 @@ export class HarmonicCascade {
       this.ctx.beginPath();
       this.ctx.arc(x, y, size, 0, Math.PI * 2);
       this.ctx.fill();
+    }
+  }
+  
+  /**
+   * Clear immediately (on stop)
+   */
+  reset() {
+    this.cascadeLines = [];
+    if (this.ctx) {
+      this.ctx.clearRect(0, 0, this.width, this.height);
     }
   }
   
