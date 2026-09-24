@@ -21,6 +21,7 @@ export class AudioAnalyzer {
     
     this.isInitialized = false;
     this.isActive = false;
+    this._initializationId = 0;
     
     // Callbacks
     this.onError = null;
@@ -77,6 +78,7 @@ export class AudioAnalyzer {
    * IMPORTANT: This MUST be called during a user gesture (click/tap) on iOS
    */
   async init() {
+    const initializationId = ++this._initializationId;
     const isIOS = AudioAnalyzer.isIOS();
     console.log('AudioAnalyzer init started, iOS detected:', isIOS);
     
@@ -100,6 +102,7 @@ export class AudioAnalyzer {
       if (this.audioContext.state === 'suspended') {
         console.log('Resuming suspended AudioContext...');
         await this.audioContext.resume();
+        if (initializationId !== this._initializationId) return false;
         console.log('AudioContext resumed, state:', this.audioContext.state);
       }
       
@@ -130,13 +133,21 @@ export class AudioAnalyzer {
       
       console.log('Requesting microphone with constraints:', audioConstraints);
       
+      let stream;
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia(audioConstraints);
+        stream = await navigator.mediaDevices.getUserMedia(audioConstraints);
       } catch (firstError) {
-        // If iOS constraints fail, try absolute minimum
-        console.warn('First getUserMedia attempt failed, trying fallback:', firstError);
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (initializationId !== this._initializationId) return false;
+        // Denial is final. Retry only unsupported optional constraints, not a
+        // refused permission or an explicitly selected unavailable microphone.
+        if (firstError.name !== 'OverconstrainedError' || this.config.audioDeviceId) throw firstError;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       }
+      if (initializationId !== this._initializationId) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
+      }
+      this.stream = stream;
       
       console.log('Got media stream:', this.stream.active);
       
@@ -192,6 +203,7 @@ export class AudioAnalyzer {
       return true;
       
     } catch (error) {
+      if (initializationId !== this._initializationId) return false;
       console.error('AudioAnalyzer init error:', error.name, error.message);
       
       // Clean up resources on failure to prevent leaks (#2)
@@ -208,7 +220,7 @@ export class AudioAnalyzer {
       let userError = error;
       
       if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
-        userError = new Error('Microphone permission denied. Please allow microphone access in Settings > Safari > Microphone and try again.');
+        userError = new Error('Microphone permission denied. Allow access in your browser’s site settings, then try again.');
       } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
         userError = new Error('No microphone found. Please connect a microphone and try again.');
       } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
@@ -233,6 +245,7 @@ export class AudioAnalyzer {
    * Initialize from an audio element (for file playback visualization)
    */
   async initFromAudioElement(audioElement) {
+    const initializationId = ++this._initializationId;
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!this.audioContext) {
@@ -241,6 +254,7 @@ export class AudioAnalyzer {
       
       if (this.audioContext.state === 'suspended') {
         await this.audioContext.resume();
+        if (initializationId !== this._initializationId) return false;
       }
       
       // Stop mic stream if switching from mic to file playback
@@ -755,13 +769,13 @@ export class AudioAnalyzer {
    */
   findPeaks(binSize) {
     const peaks = [];
-    const minBin = Math.floor(this.config.minFrequency / binSize);
+    const minBin = Math.max(2, Math.floor(this.config.minFrequency / binSize));
     const maxBin = Math.min(
       Math.ceil(this.config.maxFrequency / binSize),
-      this.frequencyData.length - 2
+      this.frequencyData.length - 3
     );
     
-    for (let i = minBin + 2; i < maxBin - 2; i++) {
+    for (let i = minBin; i <= maxBin; i++) {
       const amplitude = this.frequencyData[i];
       
       // Skip if below noise floor
@@ -785,6 +799,8 @@ export class AudioAnalyzer {
         
         const interpolatedBin = i + (isFinite(p) ? p : 0);
         const interpolatedFrequency = interpolatedBin * binSize;
+        if (interpolatedFrequency < this.config.minFrequency ||
+            interpolatedFrequency > this.config.maxFrequency) continue;
         
         // Normalize amplitude to 0-1 range
         const normalizedAmplitude = normalizeDb(
@@ -850,6 +866,7 @@ export class AudioAnalyzer {
    * Clean up resources
    */
   async destroy() {
+    this._initializationId++;
     this.isActive = false;
     this.isInitialized = false;
     

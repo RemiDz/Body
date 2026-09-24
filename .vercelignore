@@ -4,3 +4,6 @@
 deploy.sh
 deploy.bat
 *.md
+tests/
+scripts/
+docs/

@@ -127,6 +127,8 @@ export class HarmonicLines {
     }
     
     const centerX = this.container.offsetWidth / 2;
+    const sourceX = this.regionXCache?.[sourceRegion] ?? centerX;
+    const targetX = this.regionXCache?.[targetRegion] ?? centerX;
     const midY = (sourceY + targetY) / 2;
     
     // Create gradient
@@ -134,8 +136,8 @@ export class HarmonicLines {
     
     // Right side line (bows rightward)
     const pathRight = this.createPath(
-      centerX, sourceY,
-      centerX, targetY,
+      sourceX, sourceY,
+      targetX, targetY,
       centerX + 25, midY,
       contribution,
       gradientId
@@ -144,8 +146,8 @@ export class HarmonicLines {
     
     // Left side line (bows leftward)
     const pathLeft = this.createPath(
-      centerX, sourceY,
-      centerX, targetY,
+      sourceX, sourceY,
+      targetX, targetY,
       centerX - 25, midY,
       contribution,
       gradientId
@@ -284,6 +286,7 @@ export class HarmonicLines {
    */
   clearCache() {
     this.regionYCache = {};
+    this.regionXCache = {};
   }
   
   /**

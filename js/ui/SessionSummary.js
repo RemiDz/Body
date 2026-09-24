@@ -3,7 +3,7 @@
  * Displays post-session heatmap and frequency history
  */
 
-import { FREQUENCY_REGIONS } from '../config.js';
+import { FREQUENCY_REGIONS, getRegionForFrequency } from '../config.js';
 
 // Region order bottom-to-top for stacking (root drawn first / bottom layer)
 const REGION_STACK = ['root', 'sacral', 'solar', 'heart', 'throat', 'thirdEye', 'crown'];
@@ -175,10 +175,7 @@ export class SessionSummary {
   }
 
   getFrequencyColor(freq) {
-    for (const cfg of Object.values(FREQUENCY_REGIONS)) {
-      if (freq >= cfg.min && freq < cfg.max) return cfg.colorHex;
-    }
-    return 'rgba(255,255,255,0.3)';
+    return getRegionForFrequency(freq)?.config.colorHex || 'rgba(255,255,255,0.3)';
   }
 
   remove() {

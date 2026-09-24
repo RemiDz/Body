@@ -3,7 +3,7 @@
  * Maps detected frequencies to body regions
  */
 
-import { FREQUENCY_REGIONS, VISUAL_CONFIG } from '../config.js';
+import { FREQUENCY_REGIONS, VISUAL_CONFIG, getRegionForFrequency } from '../config.js';
 import { clamp, smoothstep, expDecay } from '../utils/math.js';
 
 export class FrequencyMapper {
@@ -51,10 +51,7 @@ export class FrequencyMapper {
    * @returns {Object} { prev, next } - neighbor region names or null
    */
   getRegionNameForFrequency(frequency) {
-    for (const [regionName, config] of Object.entries(this.regions)) {
-      if (frequency >= config.min && frequency < config.max) return regionName;
-    }
-    return null;
+    return getRegionForFrequency(frequency)?.name || null;
   }
 
   isOvertoneOf(frequency, fundamental) {
@@ -122,8 +119,8 @@ export class FrequencyMapper {
         // Smooth approach to target (time-based)
         this.intensities[regionName] = expDecay(current, target, 1 / attackTau, dt);
       } else {
-        // Smooth decay toward 0 (time-based)
-        this.intensities[regionName] = expDecay(current, 0, 1 / decayTau, dt);
+        // A quieter note still has energy: approach its target without undershooting.
+        this.intensities[regionName] = expDecay(current, target, 1 / decayTau, dt);
       }
 
       this.intensities[regionName] = clamp(
@@ -146,13 +143,7 @@ export class FrequencyMapper {
     if (frequency < 30 || frequency > 2000) return;
     
     // Find primary region
-    let primary = null;
-    for (const [regionName, config] of Object.entries(this.regions)) {
-      if (frequency >= config.min && frequency < config.max) {
-        primary = regionName;
-        break;
-      }
-    }
+    const primary = this.getRegionNameForFrequency(frequency);
     if (!primary) return;
     
     const cfg = this.regions[primary];
@@ -213,7 +204,7 @@ export class FrequencyMapper {
       const freq = harmonic.frequency;
       
       for (const [regionName, config] of Object.entries(this.regions)) {
-        if (freq >= config.min && freq < config.max) {
+        if (this.getRegionNameForFrequency(freq) === regionName) {
           const harmonicWeight = 1 / Math.sqrt(harmonic.harmonic);
           const contribution = harmonic.amplitude * harmonicWeight * 0.5;
           
@@ -340,12 +331,7 @@ export class FrequencyMapper {
    * Get region info for a specific frequency
    */
   getRegionForFrequency(frequency) {
-    for (const [regionName, config] of Object.entries(this.regions)) {
-      if (frequency >= config.min && frequency < config.max) {
-        return { name: regionName, config };
-      }
-    }
-    return null;
+    return getRegionForFrequency(frequency);
   }
   
   /**

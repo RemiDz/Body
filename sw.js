@@ -4,7 +4,7 @@
  */
 
 // Bump together with the version shown in index.html on each release
-const CACHE_NAME = 'resonance-v1.6.0';
+const CACHE_NAME = 'resonance-v1.7.1';
 
 // Network-first: a slow network falls back to the cache after this long
 const NETWORK_TIMEOUT_MS = 3000;
@@ -25,6 +25,10 @@ const ASSETS = [
   'js/audio/FrequencyMapper.js',
   'js/audio/NoiseGate.js',
   'js/visual/BodyRenderer.js',
+  'js/visual/BodyView.js',
+  'js/visual/Body3DRenderer.js',
+  'js/vendor/three/three.module.min.js',
+  'js/vendor/three/three.core.min.js',
   'js/visual/GlowEngine.js',
   'js/visual/ParticleSystem.js',
   'js/visual/AmbientEffects.js',
@@ -48,6 +52,7 @@ const ASSETS = [
   'js/utils/math.js',
   'js/utils/ThemeManager.js',
   'assets/body.svg',
+  'assets/body3d.bin',
   'assets/icon.svg'
 ].map(toScopeUrl);
 
@@ -63,7 +68,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((names) => Promise.all(names.filter(n => n !== CACHE_NAME).map(n => caches.delete(n))))
+      .then((names) => Promise.all(names.filter(n => n.startsWith('resonance-v') && n !== CACHE_NAME).map(n => caches.delete(n))))
       .then(() => self.clients.claim())
   );
 });
@@ -72,19 +77,23 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   // Skip cross-origin requests (e.g., Google Fonts)
-  if (!event.request.url.startsWith(self.location.origin)) return;
+  if (new URL(event.request.url).origin !== self.location.origin) return;
 
   // Network-first so deployed fixes reach installed PWAs without a sw.js
   // change (cache-first served stale modules forever); cache when offline.
   const request = event.request;
 
-  const fromNetwork = fetch(request).then((response) => {
+  const fromNetwork = fetch(request).then(async (response) => {
     if (response && response.status === 200 && response.type === 'basic') {
       const cloned = response.clone();
-      caches.open(CACHE_NAME).then((cache) => cache.put(request, cloned));
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, cloned);
+      } catch (_) { /* Storage eviction must not break a working network response. */ }
     }
     return response;
   });
+  event.waitUntil(fromNetwork.catch(() => {}));
 
   const fromCache = () => caches.match(request).then((cached) => {
     if (cached) return cached;
@@ -107,7 +116,7 @@ self.addEventListener('fetch', (event) => {
     };
 
     // Slow network: serve the cached copy, the fetch still refreshes the cache
-    const timer = setTimeout(() => fromCache().then(finish), NETWORK_TIMEOUT_MS);
+    const timer = setTimeout(() => fromCache().then(cached => finish(cached || offline())).catch(() => finish(offline())), NETWORK_TIMEOUT_MS);
 
     fromNetwork
       .then((response) => {
@@ -116,7 +125,7 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => {
         clearTimeout(timer);
-        fromCache().then((cached) => finish(cached || offline()));
+        fromCache().then((cached) => finish(cached || offline())).catch(() => finish(offline()));
       });
   }));
 });

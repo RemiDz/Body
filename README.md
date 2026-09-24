@@ -1,179 +1,75 @@
-# Resonance Body Map
+# Sonolux
 
-A real-time audio frequency visualizer that maps sound to human body regions. Designed as a premium iPad PWA for sound healing demonstrations.
+A real-time sound visualizer for live instrument demonstrations, with an interactive 3D human body and a 2D fallback. The app is a static, installable PWA at [sonolux.app](https://sonolux.app).
 
-## Overview
+## Local preview
 
-**Product:** Real-time audio frequency visualizer mapping sound to human body regions  
-**Platform:** iPad (portrait), installable PWA  
-**Use Case:** Live demonstration tool for sound healing sessions
+Node.js 24 is used for the development scripts; the deployed app has no server or build step.
 
-When instruments are played, different frequencies illuminate different body regions based on a chakra-inspired mapping system:
-
-| Region | Frequency Range | Color |
-|--------|----------------|-------|
-| Root | 40-120 Hz | Red |
-| Sacral | 120-220 Hz | Orange |
-| Solar Plexus | 220-330 Hz | Gold |
-| Heart | 330-440 Hz | Green |
-| Throat | 440-550 Hz | Cyan |
-| Third Eye | 550-880 Hz | Indigo |
-| Crown | 880-2000 Hz | Violet |
-
-## Quick Start
-
-1. Serve the files with any static HTTP server:
-   ```bash
-   # Python 3
-   python -m http.server 8000
-   
-   # Node.js (npx)
-   npx serve
-   
-   # Or any other static server
-   ```
-
-2. Open in browser: `http://localhost:8000`
-
-3. Click "Allow Microphone" to begin
-
-4. Play instruments and watch the body visualization respond!
-
-## Deployment
-
-### GitHub Pages (Recommended - Free)
-
-**Quick Deploy:**
-```bash
-# Windows
-deploy.bat
-
-# Mac/Linux
-chmod +x deploy.sh
-./deploy.sh
+```sh
+node scripts/preview.mjs
 ```
 
-**Manual Steps:**
-1. Create a GitHub repository
-2. Push this code to GitHub
-3. Go to Settings → Pages
-4. Select `main` branch as source
-5. Your app will be live at: `https://YOUR-USERNAME.github.io/REPO-NAME/`
+Open http://127.0.0.1:3355. Choose **Explore without microphone** to inspect the body, or start listening to grant microphone access. Audio files can also be opened from Settings. Microphone access requires HTTPS or localhost.
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for detailed instructions and alternative hosting options (Netlify, Vercel, Cloudflare Pages).
+- Drag the 3D body to rotate; choose **Front** to restore its initial orientation.
+- Pinch or scroll to zoom. Keyboard controls are arrows, +/− and Home.
+- **Rotate** enables optional slow turning. Reduced-motion preferences disable automatic movement.
+- **2D** returns to the original SVG view. A model or graphics failure automatically uses this view.
 
-## Installation as PWA
+## Frequency regions
 
-Once deployed, on iPad:
-1. Open the GitHub Pages URL in Safari
-2. Tap the Share button
-3. Tap "Add to Home Screen"
-4. The app will run in fullscreen standalone mode
+The colours are an artistic, chakra-inspired mapping, not a measurement of organs or health. Shared boundaries belong to the next region; 2000 Hz is included in Crown.
 
-## Features
+| Region | Frequency range | Colour |
+| --- | --- | --- |
+| Root | 30–<98 Hz | Red |
+| Sacral | 98–<165 Hz | Orange |
+| Solar Plexus | 165–<247 Hz | Gold |
+| Heart | 247–<370 Hz | Green |
+| Throat | 370–<494 Hz | Cyan |
+| Third Eye | 494–<740 Hz | Indigo |
+| Crown | 740–2000 Hz | Violet |
 
-- **Real-time FFT Analysis**: 8192-point FFT for accurate low-frequency detection
-- **Multi-layer Glow Effects**: Core, mid, and ambient glow layers for premium visuals
-- **Particle System**: Particles emanate from active regions (60 max, pooled for performance)
-- **Idle Animation**: Subtle breathing animation when no sound is detected
-- **Noise Gate**: Auto-adjusts to ambient noise levels
-- **Settings Panel**: Adjust sensitivity, noise threshold, and glow intensity
-- **Offline Support**: Works offline after first load (PWA with service worker)
+For example, a 65 Hz monochord fundamental lights Root, a 262 Hz C4 bowl lights Heart, 440 Hz lights Throat, and 1000 Hz lights Crown. Overtones can illuminate additional regions.
 
-## Project Structure
+## Features and implementation
 
-```
-resonance-body/
-├── index.html              # Main HTML shell
-├── manifest.json           # PWA manifest
-├── sw.js                   # Service worker (offline support)
-├── css/
-│   ├── themes.css          # Color variables, design tokens
-│   ├── styles.css          # Main styles
-│   └── animations.css      # Keyframe animations
-├── js/
-│   ├── app.js              # Main entry point
-│   ├── config.js           # Configuration (frequencies, colors, settings)
-│   ├── audio/
-│   │   ├── AudioAnalyzer.js    # Web Audio FFT analysis
-│   │   ├── FrequencyMapper.js  # Maps frequencies to body regions
-│   │   └── NoiseGate.js        # Filters ambient noise
-│   ├── visual/
-│   │   ├── BodyRenderer.js     # SVG body manipulation
-│   │   ├── GlowEngine.js       # Glow effect calculations
-│   │   ├── ParticleSystem.js   # Particle spawning/pooling
-│   │   └── AmbientEffects.js   # Background animations
-│   ├── ui/
-│   │   ├── FrequencyDisplay.js # Hz readout
-│   │   ├── Controls.js         # Start/stop, settings
-│   │   └── Calibration.js      # Mic sensitivity
-│   └── utils/
-│       ├── easing.js           # Animation curves
-│       └── math.js             # Math helpers
-└── assets/
-    └── body.svg                # Body illustration
+- Microphone and local audio-file input, FFT analysis, sensitivity and noise-gate controls.
+- Seven sound-driven body regions, glow, particles, harmonic connections and spectrum effects.
+- Session recording, timer, summaries and image export.
+- Themes, saved settings, a musical reference and an instrument guide.
+- Offline caching after a successful first load; install from the browser’s Add to Home Screen menu.
+- WebGL 2 for the optional 3D view. The 3D loop is capped at 30 fps and pauses while the page is hidden. Device performance must be measured separately.
+
+The body is adapted from MakeHuman Community’s CC0 mesh, with a relaxed pose, sculpted face, separate fingers and toes. It has 13,380 vertices and 26,756 triangles. The model and Three.js are bundled locally. See [asset sources and licences](assets/THIRD_PARTY.md).
+
+## Verification
+
+```sh
+node scripts/check.mjs
+# With the local preview running:
+node scripts/verify-preview.mjs
 ```
 
-## Instrument Examples
+The regression suite covers frequency boundaries, low-frequency peak detection, audio cancellation, permission denial, recording silence, view switching, geometry integrity, screenshot inputs and offline behaviour. These tests do not replace browser rendering or physical-device microphone checks.
 
-- **Monochord (~65Hz)**: Root/Sacral regions glow, overtones cascade upward
-- **Crystal Bowl C4 (~262Hz)**: Solar Plexus illuminates
-- **Crystal Bowl F4 (~349Hz)**: Heart region glows
-- **Crystal Bowl A4 (~440Hz)**: Heart/Throat boundary
-- **High chimes (~1000Hz+)**: Third Eye/Crown activation
-
-## Technical Notes
-
-### Performance Targets
-- 60 FPS on iPad Pro/Air
-- <50ms audio latency
-- <100MB memory usage
-
-### Browser Requirements
-- Web Audio API
-- getUserMedia (microphone access)
-- ES6 Modules
-- CSS Custom Properties
-- Service Worker (for PWA)
-
-### Important Disclaimer
-
-This visualization is an **artistic interpretation** based on traditional chakra/energy systems. It does not claim medical or scientific accuracy. Physical organ resonance occurs at much lower infrasound frequencies (2-30 Hz) than the audible frequencies used in this mapping.
-
-## Settings
-
-Access settings via the gear icon:
-
-- **Microphone Sensitivity**: Adjust input gain (0.1x - 3.0x)
-- **Noise Threshold**: Set noise floor (-70dB to -40dB)
-- **Glow Intensity**: Control visual intensity (0.3x - 2.0x)
-- **Particles**: Toggle particle effects on/off
-
-Settings are automatically saved to localStorage.
+The [debugging review](docs/debug-review-2026-09-24.md) records verified fixes, remaining validation and improvement opportunities.
 
 ## Development
 
-The app uses ES6 modules and requires an HTTP server (file:// protocol won't work due to CORS).
+Application modules are in `js/`; styles are in `css/`, and static assets in `assets/`. `js/visual/BodyView.js` coordinates the SVG and WebGL renderers. Both consume the same frequency intensities. The original SVG remains in `assets/body.svg`.
 
-Debug commands available in browser console:
-```javascript
-// Access app instance
-resonanceApp
+Regenerate the model with `node scripts/generate-body-model.mjs`. On its first run, the script downloads pinned, hash-checked CC0 data into `.cache/makehuman/`. It exports only the body surface and bakes the pose; the browser needs no rig or external model service.
 
-// Get current state
-resonanceApp.getState()
+The app instance remains available as `resonanceApp` in the browser console, including `getState()`, `testVisualization()` and `startCalibration()`. Existing storage keys are retained for compatibility.
 
-// Test visualization without audio
-resonanceApp.testVisualization()
+## Hosting and installation
 
-// Start calibration
-resonanceApp.startCalibration()
-```
+Serve the project as static files. The service worker supports both a domain root and a repository sub-path. Bump the service-worker cache version and the visible version in `index.html` together. Development scripts, tests and review notes are excluded from Vercel deployment by `.vercelignore`.
 
-## License
+For alternative hosts, see [DEPLOYMENT.md](DEPLOYMENT.md). On iPad, open the HTTPS site in Safari and choose Share → Add to Home Screen.
 
-Created for sound healing demonstrations. Use freely for educational and wellness purposes.
+## Licence
 
----
-
-*"Visualizing sound through the body"*
+Created for sound healing demonstrations. Use freely for educational and wellness purposes. The human model is CC0; Three.js is MIT. Their full licence notices are included with the assets.

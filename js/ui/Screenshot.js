@@ -1,99 +1,99 @@
-/**
- * Resonance Body Map - Screenshot
- * Captures the current visualization state as an image
- */
-
+/** Capture the actual body view and current reading, not just a text card. */
 export class Screenshot {
-  /**
-   * Capture the body container as a canvas image
-   * Falls back to a styled info card if html2canvas is unavailable
-   */
-  static async capture() {
-    const container = document.getElementById('app');
-    if (!container) return;
-
-    try {
-      // Use the native Canvas capture approach
-      const canvas = document.createElement('canvas');
-      const rect = container.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      const ctx = canvas.getContext('2d');
-      ctx.scale(dpr, dpr);
-
-      // Draw background
-      ctx.fillStyle = getComputedStyle(document.body).backgroundColor || '#08080c';
-      ctx.fillRect(0, 0, rect.width, rect.height);
-
-      // Get frequency info
-      const freqNum = document.querySelector('.freq-number')?.textContent || '';
-      const freqNote = document.getElementById('freqNote')?.textContent || '';
-      const freqRegion = document.getElementById('freqRegion')?.textContent || '';
-
-      // Draw text info
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.font = '14px Quicksand, sans-serif';
-      ctx.textAlign = 'center';
-      const cx = rect.width / 2;
-
-      if (freqNum && freqNum !== '---') {
-        ctx.font = 'bold 48px Cormorant Garamond, serif';
-        ctx.fillText(`${freqNum} Hz`, cx, rect.height / 2 - 20);
-        if (freqNote) {
-          ctx.font = '24px Cormorant Garamond, serif';
-          ctx.fillText(freqNote, cx, rect.height / 2 + 20);
-        }
-        if (freqRegion) {
-          ctx.font = '16px Quicksand, sans-serif';
-          ctx.fillStyle = 'rgba(255,255,255,0.6)';
-          ctx.fillText(freqRegion, cx, rect.height / 2 + 50);
-        }
-      } else {
-        ctx.font = '24px Cormorant Garamond, serif';
-        ctx.fillText('Resonance Body Map', cx, rect.height / 2);
+  static async svgImage(svg) {
+    const clone = svg.cloneNode(true);
+    const originals = [svg, ...svg.querySelectorAll('*')];
+    const copies = [clone, ...clone.querySelectorAll('*')];
+    const properties = ['fill', 'stroke', 'fill-opacity', 'stroke-opacity', 'stroke-width',
+      'opacity', 'filter', 'transform', 'transform-origin', 'stop-color', 'stop-opacity',
+      'font-family', 'font-size', 'font-weight', 'visibility'];
+    originals.forEach((element, i) => {
+      const style = getComputedStyle(element);
+      for (const property of properties) {
+        const value = style.getPropertyValue(property).replace(/url\(["']?[^)"']*#([^"')]+)["']?\)/g, 'url(#$1)');
+        copies[i].style.setProperty(property, value);
       }
+      copies[i].style.animation = 'none';
+      copies[i].style.transition = 'none';
+    });
+    const rect = svg.getBoundingClientRect();
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', rect.width); clone.setAttribute('height', rect.height);
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' }));
+    try {
+      const image = new Image();
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+      return image;
+    } finally { URL.revokeObjectURL(url); }
+  }
 
-      // Watermark
-      ctx.fillStyle = 'rgba(255,255,255,0.3)';
-      ctx.font = '10px Quicksand, sans-serif';
-      ctx.fillText('Resonance Body Map', cx, rect.height - 20);
-
-      // Trigger download
-      canvas.toBlob((blob) => {
-        if (!blob) return;
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `resonance-${Date.now()}.png`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
-      }, 'image/png');
-
-    } catch (err) {
-      console.error('Screenshot failed:', err);
+  static async drawBody(ctx, bodyRenderer, appRect) {
+    if (bodyRenderer?.mode === '3d' && bodyRenderer.three) {
+      // Render and copy in the same task; no persistent GPU drawing buffer needed.
+      const source = bodyRenderer.three.captureCanvas();
+      const r = source.getBoundingClientRect();
+      ctx.drawImage(source, r.left - appRect.left, r.top - appRect.top, r.width, r.height);
+    } else if (bodyRenderer?.svgElement) {
+      const source = bodyRenderer.svgElement;
+      const r = source.getBoundingClientRect();
+      const image = await this.svgImage(source);
+      ctx.drawImage(image, r.left - appRect.left, r.top - appRect.top, r.width, r.height);
     }
   }
 
-  /**
-   * Share using Web Share API if available
-   */
-  static async share() {
-    if (!navigator.share) {
-      // Fallback to download
-      await Screenshot.capture();
-      return;
-    }
+  static async createCanvas(bodyRenderer) {
+    const container = document.getElementById('app');
+    if (!container) throw new Error('No visualization to capture');
+    const rect = container.getBoundingClientRect();
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(rect.width * scale); canvas.height = Math.round(rect.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.fillStyle = getComputedStyle(document.body).backgroundColor || '#08080c';
+    ctx.fillRect(0, 0, rect.width, rect.height);
+    await this.drawBody(ctx, bodyRenderer, rect);
 
-    try {
-      await navigator.share({
-        title: 'Resonance Body Map',
-        text: 'Sound frequency visualization',
-        url: window.location.href
-      });
-    } catch (_) {
-      // User cancelled or not supported — fall back to capture
-      await Screenshot.capture();
+    for (const overlay of document.querySelectorAll('#bodyContainer canvas:not(.body-3d-canvas), #bodyContainer > svg')) {
+      const r = overlay.getBoundingClientRect();
+      if (!r.width || !r.height || getComputedStyle(overlay).display === 'none') continue;
+      const source = overlay.tagName.toLowerCase() === 'svg' ? await this.svgImage(overlay) : overlay;
+      ctx.drawImage(source, r.left - rect.left, r.top - rect.top, r.width, r.height);
     }
+    for (const selector of ['#appTitle', '#freqNote', '.freq-value', '#freqRegion', '#sessionTimer']) {
+      const element = document.querySelector(selector);
+      if (!element || !element.textContent.trim()) continue;
+      const style = getComputedStyle(element);
+      const parent = getComputedStyle(element.parentElement);
+      if (style.visibility === 'hidden' || style.display === 'none' || parent.visibility === 'hidden') continue;
+      const r = element.getBoundingClientRect();
+      ctx.fillStyle = style.color;
+      ctx.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(element.textContent.replace(/\s+/g, ' ').trim(), r.left - rect.left + r.width / 2, r.top - rect.top + r.height / 2);
+    }
+    ctx.fillStyle = getComputedStyle(document.body).color;
+    ctx.globalAlpha = .45; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('sonolux.app · Sound into light', rect.width / 2, rect.height - 16);
+    ctx.globalAlpha = 1;
+    return canvas;
+  }
+
+  static async capture(bodyRenderer = window.resonanceApp?.bodyRenderer) {
+    try {
+      const canvas = await this.createCanvas(bodyRenderer);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Image export failed');
+      const url = URL.createObjectURL(blob), link = document.createElement('a');
+      link.href = url; link.download = 'sonolux-' + Date.now() + '.png'; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return true;
+    } catch (error) { console.error('Screenshot failed:', error); return false; }
+  }
+
+  static async share() {
+    if (!navigator.share) return this.capture();
+    try { await navigator.share({ title: 'Sonolux', text: 'Sound into light', url: window.location.href }); }
+    catch (error) { if (error?.name !== 'AbortError') return this.capture(); }
   }
 }

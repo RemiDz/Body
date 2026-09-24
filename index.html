@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="Resonance">
+    <meta name="apple-mobile-web-app-title" content="Sonolux">
     <meta name="description" content="Real-time sound frequency visualization for the body - a tool for sound healing demonstrations">
     <meta name="theme-color" content="#08080c">
     
-    <title>Resonance Body Map</title>
+    <title>Sonolux — Sound into light</title>
     
     <link rel="manifest" href="manifest.json">
     <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
@@ -54,7 +54,16 @@
         </button>
         
         <!-- Title -->
-        <h1 class="app-title" id="appTitle">Resonance</h1>
+        <h1 class="app-title" id="appTitle">Sonolux</h1>
+
+        <div class="body-view-controls" role="group" aria-label="Body view">
+            <button type="button" id="body3dBtn" aria-pressed="false">3D</button>
+            <button type="button" id="body2dBtn" aria-pressed="true">2D</button>
+            <span class="body-view-divider" aria-hidden="true"></span>
+            <button type="button" id="bodyFrontBtn" disabled>Front</button>
+            <button type="button" id="bodyRotateBtn" aria-pressed="false" disabled>Rotate</button>
+        </div>
+        <p class="body-view-status" id="bodyViewStatus" role="status">Loading the body…</p>
         
         <!-- Body Visualization Container -->
         <div class="body-container" id="bodyContainer">
@@ -113,7 +122,7 @@
                         <circle cx="30" cy="30" r="4" fill="currentColor"/>
                     </svg>
                 </div>
-                <h2 class="overlay-title">Resonance</h2>
+                <h2 class="overlay-title">Sonolux</h2>
                 <p class="overlay-text">
                     This visualization maps sound frequencies to the human body in real-time. 
                     Play your instruments and watch as different tones illuminate different regions.
@@ -124,6 +133,7 @@
                 <button class="btn btn-primary btn-large" id="allowMicBtn">
                     <span class="btn-text">Allow Microphone</span>
                 </button>
+                <button class="btn btn-explore" id="exploreBodyBtn">Explore without microphone</button>
             </div>
         </div>
         
@@ -248,7 +258,7 @@
                         <span class="btn-text">Play Audio File</span>
                     </button>
                     <p class="settings-info">
-                        Resonance Body Map v1.6.0<br>
+                        Sonolux v1.7.1<br>
                         <span class="settings-note">An artistic visualization based on traditional energy systems</span>
                     </p>
                 </div>

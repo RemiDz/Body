@@ -131,6 +131,15 @@ export class FrequencyReference {
     }
   }
 
+  resetTuner() {
+    if (!this.tunerElement) return;
+    this.tunerElement.querySelector('.tuner-note').textContent = '--';
+    this.tunerElement.querySelector('.tuner-cents-value').textContent = 'Waiting for a tone';
+    const marker = this.tunerElement.querySelector('.tuner-cents-marker');
+    marker.style.left = '50%';
+    marker.style.background = 'var(--text-dim)';
+  }
+
   destroy() {
     this.hideReference();
     this.disableTuner();

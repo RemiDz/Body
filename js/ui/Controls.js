@@ -94,13 +94,15 @@ export class Controls {
     this.addTapHandler(this.closeSettingsBtn, () => this.hideSettings());
     
     // Welcome overlay - Allow Mic button
-    this.addTapHandler(this.allowMicBtn, () => this.handleStart());
+    this.addTapHandler(this.allowMicBtn, () => this.currentState === this.states.REQUESTING_MIC ? this.handleStop() : this.handleStart());
+    this.addTapHandler(document.getElementById('exploreBodyBtn'), () => this.hideWelcome());
     
     // Welcome overlay - dismiss on background tap
     if (this.welcomeOverlay) {
       this._track(this.welcomeOverlay, 'click', (e) => {
         if (e.target === this.welcomeOverlay) {
-          this.handleStart();
+          if (this.currentState === this.states.REQUESTING_MIC) this.handleStop();
+          this.hideWelcome();
         }
       });
     }
@@ -363,11 +365,17 @@ export class Controls {
   }
   
   handleMainClick() {
-    if (this.currentState === this.states.LISTENING) {
+    if (this.currentState === this.states.LISTENING || this.currentState === this.states.REQUESTING_MIC) {
       this.handleStop();
     } else if (this.currentState === this.states.IDLE || this.currentState === this.states.ERROR) {
       this.hideError();
       this.handleStart();
+    }
+  }
+
+  setReady(ready) {
+    for (const button of [this.mainBtn, this.allowMicBtn, document.getElementById('audioFileBtn')]) {
+      if (button) button.disabled = !ready;
     }
   }
   
@@ -379,7 +387,7 @@ export class Controls {
     
     if (this.allowMicBtn) {
       const btnText = this.allowMicBtn.querySelector('.btn-text');
-      if (btnText) btnText.textContent = 'Requesting...';
+      if (btnText) btnText.textContent = 'Cancel';
     }
     
     if (this.onStart) {
@@ -389,6 +397,9 @@ export class Controls {
   
   handleStop() {
     this.setState(this.states.IDLE);
+    this.hideWelcome();
+    const welcomeText = this.allowMicBtn?.querySelector('.btn-text');
+    if (welcomeText) welcomeText.textContent = 'Allow Microphone';
     // Hide record button when not listening
     this.recordBtn?.classList.add('hidden');
     this.setRecordingState(false);
@@ -424,7 +435,7 @@ export class Controls {
           break;
         case this.states.REQUESTING_MIC:
           this.mainBtn.classList.add('active');
-          if (btnText) btnText.textContent = 'Starting...';
+          if (btnText) btnText.textContent = 'Cancel';
           break;
         case this.states.LISTENING:
           this.mainBtn.classList.add('active');
@@ -435,6 +446,7 @@ export class Controls {
           if (btnText) btnText.textContent = 'Begin Listening';
           break;
       }
+      if (btnText) this.mainBtn.setAttribute('aria-label', btnText.textContent);
     }
     
     if (this.statusIndicator) {

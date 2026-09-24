@@ -1,6 +1,6 @@
 {
-  "name": "Resonance Body Map",
-  "short_name": "Resonance",
+  "name": "Sonolux — Sound into light",
+  "short_name": "Sonolux",
   "description": "Real-time sound frequency visualization for the body - a tool for sound healing demonstrations",
   "start_url": "./",
   "scope": "./",
