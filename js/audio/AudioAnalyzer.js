@@ -395,7 +395,11 @@ export class AudioAnalyzer {
    * 5. Temporal smoothing
    */
   estimateFundamental(peaks) {
-    if (!peaks || peaks.length === 0) return 0;
+    if (!peaks || peaks.length === 0) {
+      // Decay tracking during silence so the next note isn't compared to a stale one
+      this.updateFundamentalTracking(0, 0);
+      return 0;
+    }
     
     const binSize = this.audioContext.sampleRate / this.analyser.fftSize;
     
@@ -442,7 +446,8 @@ export class AudioAnalyzer {
       
       // If top two agree (within harmonic relationship), boost confidence
       if (candidates.length > 1 && candidates[1].confidence > 0.15) {
-        const ratio = candidates[0].frequency / candidates[1].frequency;
+        const ratio = Math.max(candidates[0].frequency, candidates[1].frequency) /
+          Math.max(1e-6, Math.min(candidates[0].frequency, candidates[1].frequency));
         const nearInt = Math.abs(ratio - Math.round(ratio));
         if (nearInt < 0.08) {
           // They agree — use the lower one (more likely fundamental)
@@ -470,43 +475,59 @@ export class AudioAnalyzer {
     if (peaks.length === 0) return { frequency: 0, confidence: 0 };
     
     const maxBin = Math.ceil(this.config.maxFrequency / binSize);
-    const spectrum = new Float32Array(maxBin).fill(0);
+    const spectrum = new Float32Array(maxBin + 2).fill(0);
+    const peakFreqAtBin = new Float32Array(maxBin + 2).fill(0);
     
     for (const peak of peaks) {
       const bin = Math.round(peak.frequency / binSize);
-      if (bin < maxBin) {
+      if (bin < maxBin && peak.amplitude > spectrum[bin]) {
         spectrum[bin] = peak.amplitude;
+        peakFreqAtBin[bin] = peak.frequency;
       }
     }
     
-    const numHarmonics = 5;
-    const hpsLength = Math.floor(maxBin / numHarmonics);
-    if (hpsLength === 0) return { frequency: 0, confidence: 0 };
-    const hps = new Float32Array(hpsLength).fill(1);
+    // Strongest peak energy within ±1 bin (peaks are rounded to bins)
+    const near = (bin) => {
+      let best = 0;
+      for (let b = bin - 1; b <= bin + 1; b++) {
+        if (b >= 0 && b < spectrum.length && spectrum[b] > best) best = spectrum[b];
+      }
+      return best;
+    };
     
-    for (let h = 1; h <= numHarmonics; h++) {
-      for (let i = 0; i < hps.length; i++) {
-        const bin = i * h;
-        if (bin < spectrum.length) {
-          hps[i] *= (spectrum[bin] + 0.01);
+    // Only score candidates that are real peaks with at least one real harmonic.
+    // A sparse peak spectrum otherwise ties at every integer divisor of a lone
+    // peak's bin, and the lowest (a phantom subharmonic) won with confidence 1.
+    const numHarmonics = 5;
+    const minBin = Math.ceil(this.config.minFrequency / binSize);
+    let bestScore = 0;
+    let bestBin = 0;
+    let bestHits = 0;
+    
+    for (let i = minBin; i < maxBin; i++) {
+      if (spectrum[i] === 0) continue;
+      let hits = 1;
+      let score = spectrum[i];
+      for (let h = 2; h <= numHarmonics; h++) {
+        const a = near(i * h);
+        if (a > 0) {
+          hits++;
+          score += a;
         }
       }
-    }
-    
-    let maxVal = 0;
-    let maxBinIdx = 0;
-    const minBin = Math.ceil(this.config.minFrequency / binSize);
-    
-    for (let i = minBin; i < hps.length; i++) {
-      if (hps[i] > maxVal) {
-        maxVal = hps[i];
-        maxBinIdx = i;
+      if (hits < 2) continue;
+      score *= hits;
+      if (score > bestScore) {
+        bestScore = score;
+        bestBin = i;
+        bestHits = hits;
       }
     }
     
-    const frequency = maxBinIdx * binSize;
-    const avgHPS = hps.reduce((a, b) => a + b, 0) / hps.length;
-    const confidence = avgHPS > 0 ? Math.min(1, (maxVal / avgHPS - 1) / 5) : 0;
+    if (bestBin === 0) return { frequency: 0, confidence: 0 };
+    
+    const frequency = peakFreqAtBin[bestBin] || bestBin * binSize;
+    const confidence = bestHits / numHarmonics;
     
     return { frequency, confidence };
   }
@@ -606,34 +627,56 @@ export class AudioAnalyzer {
       return { frequency: 0, confidence: 0 };
     }
     
-    const sampleRate = this.audioContext.sampleRate;
-    const buf = this.timeData;
-    const n = buf.length;
-    
-    // Lag range corresponding to minFrequency..maxFrequency
-    const minLag = Math.floor(sampleRate / Math.min(this.config.maxFrequency, 500));
-    const maxLag = Math.min(Math.ceil(sampleRate / this.config.minFrequency), n / 2);
-    
-    // Normalized autocorrelation
-    let bestLag = 0;
-    let bestCorr = 0;
+    // Decimate 4x (box filter): this path only targets < 500 Hz, and the full-rate
+    // correlation cost ~5-10M multiply-adds per frame.
+    const D = 4;
+    const sampleRate = this.audioContext.sampleRate / D;
+    const src = this.timeData;
+    const n = Math.floor(src.length / D);
+    if (!this._acBuf || this._acBuf.length !== n) {
+      this._acBuf = new Float32Array(n);
+    }
+    const buf = this._acBuf;
     let energy = 0;
-    
     for (let i = 0; i < n; i++) {
-      energy += buf[i] * buf[i];
+      const j = i * D;
+      const v = (src[j] + src[j + 1] + src[j + 2] + src[j + 3]) / D;
+      buf[i] = v;
+      energy += v * v;
     }
     
     if (energy < 1e-10) return { frequency: 0, confidence: 0 };
+    const meanEnergy = energy / n;
     
-    for (let lag = minLag; lag <= maxLag; lag++) {
+    const minLag = Math.max(2, Math.floor(sampleRate / Math.min(this.config.maxFrequency, 500)));
+    const maxLag = Math.min(Math.ceil(sampleRate / this.config.minFrequency), Math.floor(n / 2));
+    
+    // Unbiased normalised autocorrelation (per-lag overlap), so long lags
+    // (low drones) are not penalised against short ones.
+    const r = (lag) => {
       let corr = 0;
       for (let i = 0; i < n - lag; i++) {
         corr += buf[i] * buf[i + lag];
       }
-      corr /= energy;
-      
-      if (corr > bestCorr) {
-        bestCorr = corr;
+      return corr / (n - lag) / meanEnergy;
+    };
+    
+    // Skip the zero-lag lobe: start searching only after the correlation first
+    // goes negative, otherwise its falling edge wins for low tones.
+    const corrs = new Float32Array(maxLag + 2);
+    let start = 0;
+    for (let lag = 1; lag <= maxLag; lag++) {
+      corrs[lag] = r(lag);
+      if (!start && corrs[lag] < 0) start = lag;
+    }
+    if (!start) return { frequency: 0, confidence: 0 };
+    start = Math.max(start, minLag);
+    
+    let bestLag = 0;
+    let bestCorr = 0;
+    for (let lag = start; lag <= maxLag; lag++) {
+      if (corrs[lag] > bestCorr) {
+        bestCorr = corrs[lag];
         bestLag = lag;
       }
     }
@@ -642,23 +685,27 @@ export class AudioAnalyzer {
       return { frequency: 0, confidence: 0 };
     }
     
-    // Parabolic interpolation around the peak for sub-sample accuracy
-    if (bestLag > minLag && bestLag < maxLag) {
-      let corrPrev = 0, corrNext = 0;
-      for (let i = 0; i < n - bestLag - 1; i++) {
-        corrPrev += buf[i] * buf[i + bestLag - 1];
-        corrNext += buf[i] * buf[i + bestLag + 1];
-      }
-      corrPrev /= energy;
-      corrNext /= energy;
-      
-      const shift = 0.5 * (corrPrev - corrNext) / (corrPrev - 2 * bestCorr + corrNext);
-      if (isFinite(shift)) {
-        bestLag += shift;
+    // Prefer the first local maximum close to the global one (avoids octave-down picks)
+    for (let lag = start + 1; lag < bestLag; lag++) {
+      if (corrs[lag] >= 0.9 * bestCorr && corrs[lag] >= corrs[lag - 1] && corrs[lag] >= corrs[lag + 1]) {
+        bestLag = lag;
+        bestCorr = corrs[lag];
+        break;
       }
     }
     
-    const frequency = sampleRate / bestLag;
+    // Parabolic interpolation around the peak for sub-sample accuracy
+    let lagEst = bestLag;
+    if (bestLag > start && bestLag < maxLag) {
+      const corrPrev = corrs[bestLag - 1];
+      const corrNext = corrs[bestLag + 1];
+      const shift = 0.5 * (corrPrev - corrNext) / (corrPrev - 2 * bestCorr + corrNext);
+      if (isFinite(shift) && Math.abs(shift) < 1) {
+        lagEst += shift;
+      }
+    }
+    
+    const frequency = sampleRate / lagEst;
     const confidence = clamp(bestCorr, 0, 1);
     
     return { frequency, confidence };
@@ -683,6 +730,9 @@ export class AudioAnalyzer {
       
       if (harmonicError < 0.05 && nearestHarmonic >= 2) {
         if (confidence < this.fundamentalConfidence * 1.5) {
+          // Hold the current pitch, but let confidence decay so a genuinely new
+          // (higher) note can take over instead of being locked out forever.
+          this.fundamentalConfidence *= 0.9;
           return;
         }
       }
