@@ -3,7 +3,11 @@
  * Offline caching that works on GitHub Pages (repo sub-path) and any hosted scope.
  */
 
-const CACHE_NAME = 'resonance-v1.5.7';
+// Bump together with the version shown in index.html on each release
+const CACHE_NAME = 'resonance-v1.6.0';
+
+// Network-first: a slow network falls back to the cache after this long
+const NETWORK_TIMEOUT_MS = 3000;
 
 // Build fully-qualified URLs relative to the SW registration scope.
 const toScopeUrl = (path) => new URL(path, self.registration.scope).toString();
@@ -50,7 +54,8 @@ const ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(ASSETS))
+      // cache: 'reload' bypasses the HTTP cache so the precache is fresh
+      .then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -69,29 +74,51 @@ self.addEventListener('fetch', (event) => {
   // Skip cross-origin requests (e.g., Google Fonts)
   if (!event.request.url.startsWith(self.location.origin)) return;
 
-  event.respondWith(
-    caches.match(event.request)
-      .then((cached) => {
-        if (cached) return cached;
+  // Network-first so deployed fixes reach installed PWAs without a sw.js
+  // change (cache-first served stale modules forever); cache when offline.
+  const request = event.request;
 
-        return fetch(event.request)
-          .then((response) => {
-            if (!response || response.status !== 200 || response.type !== 'basic') return response;
+  const fromNetwork = fetch(request).then((response) => {
+    if (response && response.status === 200 && response.type === 'basic') {
+      const cloned = response.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(request, cloned));
+    }
+    return response;
+  });
 
-            const cloned = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, cloned));
-            return response;
-          })
-          .catch(() => {
-            // Offline fallback for navigation
-            if (event.request.destination === 'document') {
-              return caches.match(toScopeUrl('index.html'))
-                .then(cached => cached || new Response('Offline', { status: 503, statusText: 'Service Unavailable' }));
-            }
-            return new Response('', { status: 503, statusText: 'Service Unavailable' });
-          });
+  const fromCache = () => caches.match(request).then((cached) => {
+    if (cached) return cached;
+    // Offline fallback for navigation
+    if (request.mode === 'navigate' || request.destination === 'document') {
+      return caches.match(toScopeUrl('index.html'));
+    }
+    return undefined;
+  });
+
+  const offline = () => new Response('', { status: 503, statusText: 'Service Unavailable' });
+
+  event.respondWith(new Promise((resolve) => {
+    let settled = false;
+    const finish = (response) => {
+      if (!settled && response) {
+        settled = true;
+        resolve(response);
+      }
+    };
+
+    // Slow network: serve the cached copy, the fetch still refreshes the cache
+    const timer = setTimeout(() => fromCache().then(finish), NETWORK_TIMEOUT_MS);
+
+    fromNetwork
+      .then((response) => {
+        clearTimeout(timer);
+        finish(response);
       })
-  );
+      .catch(() => {
+        clearTimeout(timer);
+        fromCache().then((cached) => finish(cached || offline()));
+      });
+  }));
 });
 
 self.addEventListener('message', (event) => {

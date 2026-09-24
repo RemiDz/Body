@@ -156,6 +156,9 @@ export class FrequencyDisplay {
         this.noteElement.textContent = display;
         this.noteElement.classList.add('visible');
       }
+    } else if (note && this.noteElement) {
+      // Same note struck again after fading out: show it again
+      this.noteElement.classList.add('visible');
     } else if (!note && this.noteElement) {
       this.noteElement.classList.remove('visible');
     }
@@ -301,6 +304,9 @@ export class FrequencyDisplay {
     
     if (this.regionElement) {
       this.regionElement.classList.remove('visible');
+    }
+    if (this.noteElement) {
+      this.noteElement.classList.remove('visible');
     }
   }
   

@@ -237,17 +237,22 @@ class ResonanceApp {
   initCalibration() {
     this.calibration = new Calibration();
     
-    // Try to load saved settings
-    const saved = this.calibration.loadSettings();
+    // Load saved settings (falls back to platform defaults, e.g. iOS gain)
+    this.calibration.loadSettings();
+    const settings = this.calibration.getSettings();
     
-    if (saved) {
-      this.controls.updateSettingsUI(saved);
-    }
+    // Always sync the controls — on first run the sliders otherwise showed
+    // HTML defaults (gain 1.0x) that didn't match the real settings
+    this.controls.updateSettingsUI(settings);
     
     // Handle calibration changes
-    this.calibration.onSettingsChange = (settings) => {
-      this.applySettings(settings);
+    this.calibration.onSettingsChange = (s) => {
+      this.applySettings(s);
     };
+    
+    // Apply saved settings to the visual modules now, not only on first start
+    // (saved colour theme / tuner / reference were shown ticked but inactive)
+    this.applySettings(settings);
   }
   
   /**
@@ -455,9 +460,11 @@ class ResonanceApp {
     const deltaTime = now - this.lastFrameTime;
     this.lastFrameTime = now;
     
-    // iOS Safari: Ensure audio context stays active
-    if (this.audioAnalyzer?.audioContext?.state === 'suspended') {
-      this.audioAnalyzer.audioContext.resume();
+    // iOS Safari: Ensure audio context stays active ('interrupted' is
+    // Safari's non-standard state after calls / Siri / other audio)
+    const ctxState = this.audioAnalyzer?.audioContext?.state;
+    if ((ctxState === 'suspended' || ctxState === 'interrupted') && !document.hidden) {
+      this.audioAnalyzer.audioContext.resume().catch(() => {});
     }
     
     // Analyze audio
@@ -817,6 +824,11 @@ class ResonanceApp {
       }
     }
     
+    // Light/dark mode changes the --color-* variables the JS visuals read
+    if (changes.theme !== undefined) {
+      requestAnimationFrame(() => syncThemeColors());
+    }
+    
     // Color Theme
     if (changes.colorTheme !== undefined) {
       this.calibration?.setColorTheme(changes.colorTheme);
@@ -1049,11 +1061,13 @@ _addModuleListener(window, 'resize', () => {
 const _preventContextMenu = (e) => e.preventDefault();
 _addModuleListener(document, 'contextmenu', _preventContextMenu);
 
-// Prevent zooming on double tap
+// Prevent zooming on double tap — but never on controls, where it swallowed
+// the click of quick successive taps (toggles, theme buttons)
 let lastTouchEnd = 0;
 _addModuleListener(document, 'touchend', (e) => {
   const now = Date.now();
-  if (now - lastTouchEnd <= 300) {
+  const onControl = e.target?.closest?.('button, input, label, select, a, [role="button"]');
+  if (!onControl && now - lastTouchEnd <= 300) {
     e.preventDefault();
   }
   lastTouchEnd = now;
@@ -1061,10 +1075,11 @@ _addModuleListener(document, 'touchend', (e) => {
 
 // iOS Safari: Resume audio context on any touch/click
 const resumeAudioContext = () => {
-  if (app.audioAnalyzer?.audioContext?.state === 'suspended') {
+  const state = app.audioAnalyzer?.audioContext?.state;
+  if (state === 'suspended' || state === 'interrupted') {
     app.audioAnalyzer.audioContext.resume().then(() => {
       console.log('AudioContext resumed via user interaction');
-    });
+    }).catch(() => {});
   }
 };
 

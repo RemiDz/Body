@@ -67,7 +67,7 @@ export class Screenshot {
         a.href = url;
         a.download = `resonance-${Date.now()}.png`;
         a.click();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
       }, 'image/png');
 
     } catch (err) {

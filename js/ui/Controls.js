@@ -166,7 +166,8 @@ export class Controls {
     // Theme toggle (Light/Dark mode)
     const themeToggle = document.getElementById('themeToggle');
     if (themeToggle) {
-      const savedTheme = localStorage.getItem('resonance-theme');
+      let savedTheme = null;
+      try { savedTheme = localStorage.getItem('resonance-theme'); } catch (_) { /* storage blocked */ }
       if (savedTheme === 'light') {
         themeToggle.checked = true;
         document.body.classList.add('light-theme');
@@ -180,7 +181,7 @@ export class Controls {
         if (metaTheme) {
           metaTheme.setAttribute('content', isLight ? '#f5f2ed' : '#08080c');
         }
-        localStorage.setItem('resonance-theme', isLight ? 'light' : 'dark');
+        try { localStorage.setItem('resonance-theme', isLight ? 'light' : 'dark'); } catch (_) { /* storage blocked */ }
         this.emitSettingsChange({ theme: isLight ? 'light' : 'dark' });
       });
     }

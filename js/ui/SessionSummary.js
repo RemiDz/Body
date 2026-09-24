@@ -79,7 +79,7 @@ export class SessionSummary {
         a.href = url;
         a.download = `resonance-session-${Date.now()}.json`;
         a.click();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
       });
 
     this._lastSummary = summary;

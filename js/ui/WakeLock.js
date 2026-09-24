@@ -23,7 +23,13 @@ export class WakeLock {
     }
 
     try {
-      this.wakeLock = await navigator.wakeLock.request('screen');
+      const sentinel = await navigator.wakeLock.request('screen');
+      // release() ran while the request was pending: don't keep the lock
+      if (this._released) {
+        try { await sentinel.release(); } catch (_) {}
+        return false;
+      }
+      this.wakeLock = sentinel;
       this.isActive = true;
 
       this.wakeLock.addEventListener('release', () => {
