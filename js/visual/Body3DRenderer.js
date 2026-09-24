@@ -2,9 +2,9 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { FREQUENCY_REGIONS } from '../config.js';
 
 export const BODY_POINTS = {
-  root: [0, .94, .128], sacral: [0, 1.08, .129], solar: [0, 1.23, .155],
-  heart: [0, 1.37, .114], throat: [0, 1.515, .057],
-  thirdEye: [0, 1.696, .146], crown: [0, 1.807, .025],
+  root: [0, .94, .114], sacral: [0, 1.08, .121], solar: [0, 1.23, .128],
+  heart: [0, 1.37, .113], throat: [0, 1.515, .068],
+  thirdEye: [0, 1.696, .142], crown: [0, 1.807, .025],
 };
 
 export function decodeBodyGeometry(buffer) {
@@ -89,28 +89,38 @@ export class Body3DRenderer {
           viewDirection = -mv.xyz;
           gl_Position = projectionMatrix * mv;
         }`,
+      // A translucent contour surface avoids the shiny, skin-like mannequin appearance.
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
       fragmentShader: `uniform float energy[7]; uniform vec3 colours[7]; uniform vec3 centres[7];
         uniform float lightMode;
         varying vec3 localPosition; varying vec3 viewNormal; varying vec3 viewDirection;
+        float contour(float coordinate) {
+          float width = max(fwidth(coordinate), 0.0001);
+          float lineDistance = abs(fract(coordinate - 0.5) - 0.5) / width;
+          return 1.0 - smoothstep(0.35, 1.15, lineDistance);
+        }
         void main() {
           vec3 n = normalize(viewNormal);
-          float rim = pow(1.0 - max(dot(n, normalize(viewDirection)), 0.0), 2.1);
-          float key = max(dot(n, normalize(vec3(-0.7, 0.65, 1.0))), 0.0);
-          float soft = max(dot(n, normalize(vec3(0.7, 0.15, 0.55))), 0.0);
-          vec3 halfVector = normalize(normalize(vec3(-0.7, 0.65, 1.0)) + normalize(viewDirection));
-          float highlight = pow(max(dot(n, halfVector), 0.0), 28.0) * 0.045;
-          // Broad, soft lighting keeps the sculpted face, fingers and body contours legible.
-          vec3 base = mix(vec3(0.035, 0.054, 0.068), vec3(0.025, 0.042, 0.055), lightMode);
-          vec3 colour = base + key * vec3(0.30, 0.35, 0.37) + soft * vec3(0.045, 0.055, 0.070);
-          colour += rim * vec3(0.08, 0.13, 0.18) + highlight;
-          colour *= mix(1.0, 0.76, lightMode);
+          float facing = abs(dot(n, normalize(viewDirection)));
+          float rim = pow(1.0 - facing, 1.7);
+          float horizontal = contour(localPosition.y / 0.035);
+          float vertical = contour(localPosition.x / 0.05) * 0.38;
+          float grid = max(horizontal, vertical);
+          vec3 base = mix(vec3(0.025, 0.15, 0.29), vec3(0.015, 0.10, 0.22), lightMode);
+          vec3 edge = mix(vec3(0.18, 0.55, 0.82), vec3(0.025, 0.25, 0.43), lightMode);
+          vec3 colour = base + edge * (0.62 * rim + 0.14 * grid);
+          float alpha = 0.15 + 0.43 * rim + 0.085 * grid;
           for (int i = 0; i < 7; i++) {
             vec3 delta = localPosition - centres[i];
             float width = i < 4 ? 0.115 : 0.065;
             float glow = exp(-(delta.y * delta.y / (width * width) + delta.x * delta.x / 0.025));
-            colour += colours[i] * energy[i] * glow * (0.42 + 0.7 * rim);
+            float activation = energy[i] * glow;
+            colour += colours[i] * activation * (0.55 + 0.35 * rim);
+            alpha += activation * 0.28;
           }
-          gl_FragColor = vec4(colour, 1.0);
+          gl_FragColor = vec4(colour, min(alpha + lightMode * 0.10, 0.88));
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,

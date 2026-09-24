@@ -22,11 +22,12 @@ async function source(name, path, hash) {
   await writeFile(file, bytes);
   return bytes.toString('utf8');
 }
-const [obj, rigText, weightsText, licence] = await Promise.all([
+const [obj, rigText, weightsText, licence, adultTarget] = await Promise.all([
   source('base.obj', 'makehuman/data/3dobjs/base.obj', '8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c'),
   source('default.mhskel', 'makehuman/data/rigs/default.mhskel', '99f179bce0aa850b45d4191a1d0d234c5851f881c057439470ded3bddf729a24'),
   source('default_weights.mhw', 'makehuman/data/rigs/default_weights.mhw', '0f3641d651ae3d00ad6b4ccee43142edb109d3bd909d27d9e4139ef1beed8625'),
   source('LICENSE.ASSETS.md', 'LICENSE.ASSETS.md', 'f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c'),
+  source('caucasian-male-young.target', 'makehuman/data/targets/macrodetails/caucasian-male-young.target', '70e228ba7164737dae664454394536fc5935fa48d333c1a97d77e2dc6eacc5f5'),
 ]);
 const rig = JSON.parse(rigText), weights = JSON.parse(weightsText).weights;
 const vertices = [], faces = [];
@@ -36,6 +37,13 @@ for (const line of obj.split(/\r?\n/)) {
   if (fields[0] === 'v') vertices.push(fields.slice(1).map(Number));
   else if (fields[0] === 'g') group = fields[1];
   else if (fields[0] === 'f' && group === 'body') faces.push(fields.slice(1).map(s => parseInt(s, 10) - 1));
+}
+// Apply the adult proportion target before posing, including the rig markers.
+// The presentation is an abstract sound figure; it does not render skin or sex-specific detail.
+for (const line of adultTarget.split(/\r?\n/)) {
+  if (!/^\d/.test(line)) continue;
+  const [id, ...offset] = line.trim().split(/\s+/).map(Number);
+  for (let axis = 0; axis < 3; axis++) vertices[id][axis] += offset[axis];
 }
 // Export the actual surface only: no rig markers, clothing cages or other helper meshes.
 const ids = [...new Set(faces.flat())];

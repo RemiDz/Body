@@ -42,7 +42,7 @@ For example, a 65 Hz monochord fundamental lights Root, a 262 Hz C4 bowl lights 
 - Offline caching after a successful first load; install from the browser’s Add to Home Screen menu.
 - WebGL 2 for the optional 3D view. The 3D loop is capped at 30 fps and pauses while the page is hidden. Device performance must be measured separately.
 
-The body is adapted from MakeHuman Community’s CC0 mesh, with a relaxed pose, sculpted face, separate fingers and toes. It has 13,380 vertices and 26,756 triangles. The model and Three.js are bundled locally. See [asset sources and licences](assets/THIRD_PARTY.md).
+The body is adapted from MakeHuman Community’s CC0 mesh, with adult proportions, a relaxed pose, separate fingers and toes. A translucent blue contour surface replaces skin-like shading and highlights. It has 13,380 vertices and 26,756 triangles. The model and Three.js are bundled locally. See [asset sources and licences](assets/THIRD_PARTY.md).
 
 ## Verification
 

@@ -12,7 +12,7 @@ function worker(overrides = {}) {
     self: { registration: { scope }, location: { origin: 'https://sonolux.app' },
       addEventListener: (event, handler) => { handlers[event] = handler; },
       skipWaiting: async () => {}, clients: { claim: async () => {} } },
-    caches: { keys: async () => ['resonance-v1.6.0', 'resonance-v1.7.1', 'another-app'],
+    caches: { keys: async () => ['resonance-v1.6.0', 'resonance-v1.7.2', 'another-app'],
       delete: async name => deleted.push(name), match: async () => undefined,
       open: async () => ({ put: async () => {}, addAll: async () => {} }) },
     fetch: () => new Promise(() => {}),
