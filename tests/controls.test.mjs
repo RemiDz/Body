@@ -1,9 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Controls } from '../js/ui/Controls.js';
-import { UI_CONFIG } from '../js/config.js';
+import { UI_CONFIG, VISUAL_PRESETS, matchingPreset } from '../js/config.js';
 import { FrequencyReference } from '../js/ui/FrequencyReference.js';
 import { SessionRecorder } from '../js/ui/SessionRecorder.js';
+
+test('changing individual visual controls no longer mislabels a custom effect as a saved preset', () => {
+  for (const [name, settings] of Object.entries(VISUAL_PRESETS)) {
+    assert.equal(matchingPreset({ ...settings, vizPreset: 'standard' }), name);
+    assert.equal(matchingPreset({ ...settings, particlesEnabled: !settings.particlesEnabled }), 'custom');
+  }
+});
+
+test('the level meter tracks the threshold in dB and pauses while settings are closed', () => {
+  const controls = Object.create(Controls.prototype);
+  const values = {};
+  controls.levelMeter = { style: { setProperty: (name, value) => { values[name] = value; } } };
+  controls.levelCheck = { hidden: false };
+  controls.levelValue = {};
+  controls.settingsOverlay = { open: true };
+  controls.setMeterThreshold(-60);
+  controls.updateInputLevel(-20, 200);
+  assert.equal(values['--threshold'], '25%');
+  assert.equal(values['--signal'], .75);
+  controls.settingsOverlay.open = false;
+  controls.updateInputLevel(-55, 500);
+  assert.equal(controls.levelValue.textContent, '-20 dB');
+});
 
 test('the main button cancels a pending start and reports its current action accessibly', () => {
   const controls = Object.create(Controls.prototype);

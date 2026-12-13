@@ -4,6 +4,14 @@
  */
 
 import { FREQUENCY_REGIONS, AUDIO_CONFIG } from '../config.js';
+import { motionPreference } from './Effects.js';
+
+const names = Object.keys(FREQUENCY_REGIONS);
+const frequencies = [AUDIO_CONFIG.minFrequency,
+  ...Object.values(FREQUENCY_REGIONS).map(region => region.center), AUDIO_CONFIG.maxFrequency];
+const belowRoot = .08, aboveCrown = .055;
+// Relative half-widths measured along the upper body, from pelvis to crown.
+const widths = [.37, .36, .34, .39, .24, .16, .10];
 
 export class SpectrumArc {
   /**
@@ -19,8 +27,9 @@ export class SpectrumArc {
     this.numBands = 64;
     this.smoothedData = new Array(this.numBands).fill(0);
     this.smoothingFactor = 0.85;
-    this.baseThickness = 8;
-    this.arcOffset = 15;
+    this.baseThickness = 1.65;
+    this.regionXPositions = {};
+    this.stops = [];
     this.svg = null;
     this.rightPath = null;
     this.leftPath = null;
@@ -67,15 +76,14 @@ export class SpectrumArc {
    * Cache region Y positions for arc path generation
    */
   cacheRegionPositions() {
-    const regionOrder = ['root', 'sacral', 'solar', 'heart', 'throat', 'thirdEye', 'crown'];
-    
-    for (const regionName of regionOrder) {
+    const containerRect = this.container.getBoundingClientRect();
+    for (const regionName of names) {
       const regionConfig = this.regions[regionName];
       const element = document.getElementById(regionConfig.energyElement);
       
       if (element) {
         const elementRect = element.getBoundingClientRect();
-        const containerRect = this.container.getBoundingClientRect();
+        this.regionXPositions[regionName] = elementRect.left + elementRect.width / 2 - containerRect.left;
         const centerY = elementRect.top + elementRect.height / 2 - containerRect.top;
         this.regionYPositions[regionName] = centerY;
       }
@@ -87,33 +95,25 @@ export class SpectrumArc {
    * @returns {Array} Array of {x, y} points
    */
   getArcPoints() {
-    const centerX = this.container.offsetWidth / 2;
-    const positions = this.regionYPositions;
-    
-    // If positions aren't cached yet, return empty
-    if (Object.keys(positions).length === 0) {
-      return { right: [], left: [] };
+    const right = [], left = [];
+    const y = this.regionYPositions;
+    if (!names.every(name => Number.isFinite(y[name]))) return { right, left };
+    const span = y.root - y.crown;
+    if (!(span > 0)) return { right, left };
+    // Leave room for the label leaders on either side of the SVG silhouette.
+    const inset = this.container?.classList.contains('is-3d') ? 1 : .75;
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i];
+      const x = this.regionXPositions[name] ?? this.container.offsetWidth / 2;
+      const halfWidth = span * widths[i] * inset;
+      right.push({ x: x + halfWidth, y: y[name], region: name });
+      left.push({ x: x - halfWidth, y: y[name], region: name });
+      // Match the projected anchors even when the head is foreshortened.
+      const offset = ((y.root - y[name]) / span + belowRoot) / (1 + belowRoot + aboveCrown);
+      const stop = this.stops[i];
+      if (stop && stop.getAttribute('offset') !== String(offset)) stop.setAttribute('offset', offset);
     }
-
-    // Right side arc points (from bottom to top)
-    // Only include points for regions that have been cached
-    const rightPoints = [
-      { x: centerX + 45, y: positions.root, region: 'root' },
-      { x: centerX + 50, y: positions.sacral, region: 'sacral' },
-      { x: centerX + 55, y: positions.solar, region: 'solar' },
-      { x: centerX + 50, y: positions.heart, region: 'heart' },
-      { x: centerX + 35, y: positions.throat, region: 'throat' },
-      { x: centerX + 30, y: positions.thirdEye, region: 'thirdEye' },
-      { x: centerX + 25, y: positions.crown, region: 'crown' }
-    ].filter(p => p.y !== undefined && p.y !== null);
-    
-    // Left side mirrors the right
-    const leftPoints = rightPoints.map(p => ({
-      x: centerX - (p.x - centerX),
-      y: p.y
-    }));
-    
-    return { right: rightPoints, left: leftPoints };
+    return { right, left };
   }
   
   /**
@@ -128,6 +128,7 @@ export class SpectrumArc {
     // Create gradient
     const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
     const gradient = this.createGradient();
+    this.gradient = gradient;
     defs.appendChild(gradient);
     this.svg.appendChild(defs);
     
@@ -160,21 +161,13 @@ export class SpectrumArc {
     gradient.setAttribute('x2', '0%');
     gradient.setAttribute('y2', '0%');
     
-    // Add stops for each region (bottom to top)
-    const regionOrder = ['root', 'sacral', 'solar', 'heart', 'throat', 'thirdEye', 'crown'];
-    const totalRange = this.audioConfig.maxFrequency - this.audioConfig.minFrequency;
-    
-    for (const regionName of regionOrder) {
-      const region = this.regions[regionName];
-      const offset = ((region.min - this.audioConfig.minFrequency) / totalRange) * 100;
-      
+    this.stops = names.map((name, i) => {
       const stop = document.createElementNS('http://www.w3.org/2000/svg', 'stop');
-      stop.setAttribute('offset', `${offset}%`);
-      stop.setAttribute('stop-color', region.colorHex);
-      stop.setAttribute('stop-opacity', '0.4');
+      stop.setAttribute('offset', i / (names.length - 1));
+      stop.style.setProperty('stop-color', `var(--color-${name.toLowerCase()}-glow, ${this.regions[name].glowHex})`);
       gradient.appendChild(stop);
-    }
-    
+      return stop;
+    });
     return gradient;
   }
   
@@ -195,9 +188,10 @@ export class SpectrumArc {
     
     const p1 = points[segment];
     const p2 = points[segment + 1];
+    const blend = segmentT * segmentT * (3 - 2 * segmentT);
     
     return {
-      x: p1.x + (p2.x - p1.x) * segmentT,
+      x: p1.x + (p2.x - p1.x) * blend,
       y: p1.y + (p2.y - p1.y) * segmentT
     };
   }
@@ -229,126 +223,134 @@ export class SpectrumArc {
       return;
     }
     
-    // Downsample to 64 bands with logarithmic spacing
     const bands = this.downsampleFrequencyData(frequencyData);
-    
-    // Apply temporal smoothing
+    const now = performance.now();
+    const frames = this.lastUpdate == null ? 1 : Math.min(6, (now - this.lastUpdate) * .06);
+    this.lastUpdate = now;
+    const retain = this.smoothingFactor ** frames;
+    let peak = 0;
     for (let i = 0; i < this.numBands; i++) {
-      this.smoothedData[i] = this.smoothedData[i] * this.smoothingFactor + 
-                             bands[i] * (1 - this.smoothingFactor);
+      this.smoothedData[i] = this.smoothedData[i] * retain + bands[i] * (1 - retain);
+      peak = Math.max(peak, this.smoothedData[i]);
     }
-    
-    // Calculate average amplitude for overall opacity
-    const avgAmplitude = this.smoothedData.reduce((sum, val) => sum + val, 0) / this.numBands;
-    
-    // Update paths
-    this.updatePaths(avgAmplitude);
-    
-    // Fade in
-    this.svg.style.opacity = Math.min(avgAmplitude * 2, 1);
+    this.updatePaths(now);
+    this.svg.style.opacity = Math.min(peak * .68, .58);
   }
-  
-  /**
-   * Downsample frequency data to specified number of bands
-   * @param {Array} frequencyData - Raw frequency data
-   * @returns {Array} Downsampled band amplitudes
-   */
+
+  // Bins from getFrequencyRange arrive in ascending order. Pool every bin
+  // once so a narrow overtone between two display samples cannot disappear.
+  // Region centre frequencies map directly to their projected body anchors.
   downsampleFrequencyData(frequencyData) {
     const bands = new Array(this.numBands).fill(0);
-    
-    if (frequencyData.length === 0) return bands;
-    
-    // Logarithmic spacing for better frequency resolution
-    const minLog = Math.log(this.audioConfig.minFrequency);
-    const maxLog = Math.log(this.audioConfig.maxFrequency);
-    const logRange = maxLog - minLog;
-    
-    for (let i = 0; i < this.numBands; i++) {
-      const t = i / (this.numBands - 1);
-      const logFreq = minLog + t * logRange;
-      const targetFreq = Math.exp(logFreq);
-      
-      // Find closest frequency in data
-      let closestIdx = 0;
-      let minDiff = Math.abs(frequencyData[0].frequency - targetFreq);
-      
-      for (let j = 1; j < frequencyData.length; j++) {
-        const diff = Math.abs(frequencyData[j].frequency - targetFreq);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closestIdx = j;
-        }
-      }
-      
-      bands[i] = frequencyData[closestIdx].amplitude;
+    let segment = 0;
+    for (const { frequency, amplitude } of frequencyData) {
+      if (!(amplitude > 0) || frequency < this.audioConfig.minFrequency ||
+          frequency > this.audioConfig.maxFrequency) continue;
+      while (segment < frequencies.length - 2 && frequency > frequencies[segment + 1]) segment++;
+      const t = (frequency - frequencies[segment]) / (frequencies[segment + 1] - frequencies[segment]);
+      const position = (segment + t) / (frequencies.length - 1);
+      const band = Math.round(position * (this.numBands - 1));
+      bands[band] = Math.max(bands[band], amplitude);
     }
-    
     return bands;
   }
-  
-  /**
-   * Update path elements based on smoothed data
-   * @param {number} avgAmplitude - Average amplitude for opacity
-   */
-  updatePaths(avgAmplitude) {
-    const arcPoints = this.getArcPoints();
-    
-    // Build path data
-    const rightPathData = this.buildPathData(arcPoints.right);
-    const leftPathData = this.buildPathData(arcPoints.left);
-    
-    this.rightPath.setAttribute('d', rightPathData);
-    this.leftPath.setAttribute('d', leftPathData);
-    
-    // Update opacity based on amplitude
-    const opacity = Math.max(0.3, Math.min(1, avgAmplitude * 1.5));
-    this.rightPath.setAttribute('opacity', opacity);
-    this.leftPath.setAttribute('opacity', opacity);
-    
-    // Add glow effect for higher amplitudes
-    if (avgAmplitude > 0.5) {
-      const glowSize = Math.round(avgAmplitude * 10);
-      const filter = `drop-shadow(0 0 ${glowSize}px rgba(255,255,255,0.3))`;
-      this.rightPath.style.filter = filter;
-      this.leftPath.style.filter = filter;
-    } else {
-      this.rightPath.style.filter = 'none';
-      this.leftPath.style.filter = 'none';
-    }
-  }
-  
-  /**
-   * Build SVG path data from points
-   * @param {Array} points - Array of {x, y} points
-   * @returns {string} SVG path data
-   */
-  buildPathData(points) {
-    if (points.length === 0) return '';
-    
-    let pathData = `M ${points[0].x} ${points[0].y}`;
-    
-    // Use smooth curves between points
-    for (let i = 1; i < points.length; i++) {
-      const p = points[i];
-      
-      if (i === 1) {
-        // First segment - simple line
-        pathData += ` L ${p.x} ${p.y}`;
-      } else {
-        // Smooth curve using quadratic bezier
-        const prev = points[i - 1];
-        const controlX = (prev.x + p.x) / 2;
-        const controlY = (prev.y + p.y) / 2;
-        pathData += ` Q ${controlX} ${controlY} ${p.x} ${p.y}`;
+
+  updatePaths(now) {
+    const { right, left } = this.getArcPoints();
+    if (!right.length) return;
+    const spatial = this.container.classList.contains('is-3d');
+    if (this.spatial !== spatial) {
+      this.spatial = spatial;
+      this.gradient.setAttribute('gradientUnits', spatial ? 'userSpaceOnUse' : 'objectBoundingBox');
+      this.gradient.setAttribute('x1', '0');
+      this.gradient.setAttribute('x2', '0');
+      if (!spatial) {
+        this.gradient.setAttribute('y1', '100%');
+        this.gradient.setAttribute('y2', '0%');
       }
     }
-    
-    return pathData;
+    if (spatial) {
+      // Keep the colours aligned to the actual body, even when just one
+      // frequency lights up a narrow part of the display.
+      const span = right[0].y - right.at(-1).y;
+      this.gradient.setAttribute('y1', right[0].y + belowRoot * span);
+      this.gradient.setAttribute('y2', right.at(-1).y - aboveCrown * span);
+      const phase = motionPreference?.matches ? 0 : now * .0024;
+      const paths = this.spectrumWaves(right, left, this.container.clientWidth, phase);
+      this.rightPath.setAttribute('d', paths.right);
+      this.leftPath.setAttribute('d', paths.left);
+    } else {
+      this.rightPath.setAttribute('d', this.buildPathData(right, 1));
+      this.leftPath.setAttribute('d', this.buildPathData(left, -1));
+    }
   }
-  
-  /**
-   * Fade out the visualization
-   */
+
+  // In 3D a fixed outline looks like a second, front-facing body in profile.
+  // Emit a pair of tapered waves only at measured peaks. The vertical axis
+  // is pitch, the length is level, and the two sides share the same data.
+  spectrumWaves(right, left, width, phase = 0) {
+    const span = right[0].y - right.at(-1).y;
+    const points = right.map((p, i) => ({ x: (p.x + left[i].x) / 2, y: p.y }));
+    points.unshift({ x: points[0].x, y: points[0].y + span * belowRoot });
+    points.push({ x: points.at(-1).x, y: points.at(-1).y - span * aboveCrown });
+    const round = x => Math.round(10 * x) / 10;
+    let a = '', b = '';
+    for (let i = 0; i < this.numBands; i++) {
+      const level = this.smoothedData[i];
+      if (level < .035) continue;
+      const { x, y } = this.interpolateArcPosition(points, i / (this.numBands - 1));
+      const reach = Math.min(width - x, x, span * 1.15) - 5;
+      const gap = Math.min(reach * .4, span * .32);
+      const length = (reach - gap) * Math.pow(level, .72);
+      if (length < 2 || y <= 0) continue;
+      const lift = Math.min(span * .14, length * .53, Math.max(0, y - 2));
+      const bend = .4 * Math.sin(phase - i * .24);
+      const curve = (side, scale) => {
+        const u = gap * (.85 + .15 * scale);
+        const v = length * (.5 + .5 * scale);
+        const h = lift * scale;
+        return 'M' + round(x + side * u) + ' ' + round(y)
+          + 'c' + round(side * v * .48) + ' ' + round(h * (.9 + bend)) + ' '
+          + round(side * v * .55) + ' ' + round(h * (-.9 + bend)) + ' '
+          + round(side * v) + ' ' + round(-h * .18);
+      };
+      const count = level > .38 ? 4 : level > .18 ? 2 : 1;
+      for (let k = 0; k < count; k++) {
+        const scale = 1 - k * .27;
+        a += curve(1, scale);
+        b += curve(-1, scale);
+      }
+    }
+    return { right: a, left: b };
+  }
+
+  // Draw the actual spectrum along the contour, with quadratic joins to
+  // preserve a continuous trace through the changing frequency bands.
+  buildPathData(points, direction = 1) {
+    if (points.length < 2) return '';
+    // Include both ends of the audible range. Otherwise every note above
+    // the Crown centre (1047 Hz) would collapse into a single display bin.
+    const root = points[0], crown = points.at(-1);
+    const span = root.y - crown.y;
+    const anchors = [
+      { x: root.x - direction * span * .035, y: root.y + span * belowRoot },
+      ...points,
+      { x: crown.x - direction * span * .055, y: crown.y - span * aboveCrown },
+    ];
+    const extent = Math.min(32, span * .09);
+    const round = value => Math.round(value * 10) / 10;
+    let d = '', prev;
+    for (let i = 0; i < this.numBands; i++) {
+      const point = this.interpolateArcPosition(anchors, i / (this.numBands - 1));
+      const x = round(point.x + extent * this.smoothedData[i] * direction);
+      const y = round(point.y);
+      if (!prev) d = `M${x} ${y}`;
+      else d += ` Q${prev.x} ${prev.y} ${round((x + prev.x) / 2)} ${round((y + prev.y) / 2)}`;
+      prev = { x, y };
+    }
+    return d + ` L${prev.x} ${prev.y}`;
+  }
+
   fadeOut() {
     if (this.svg) {
       this.svg.style.opacity = '0';
@@ -360,6 +362,7 @@ export class SpectrumArc {
    */
   clear() {
     this.smoothedData.fill(0);
+    this.lastUpdate = null;
     this.fadeOut();
   }
   
@@ -367,6 +370,7 @@ export class SpectrumArc {
    * Clear cached positions (call on resize)
    */
   clearCache() {
+    this.regionXPositions = {};
     this.regionYPositions = {};
     this.cacheRegionPositions();
   }

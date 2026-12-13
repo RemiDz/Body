@@ -5,6 +5,7 @@
  */
 
 import { FREQUENCY_REGIONS } from '../config.js';
+import { motionPreference } from './Effects.js';
 
 export class ResonanceRings {
   /**
@@ -72,7 +73,12 @@ export class ResonanceRings {
    * @param {Object} intensities - Intensity values per region
    */
   update(resonanceValues, intensities) {
-    if (!resonanceValues || !intensities) {
+    if (!this.svg || !resonanceValues || !intensities) {
+      return;
+    }
+    // The 3D shader handles propagation through the body and across the floor.
+    if (motionPreference?.matches || this.container?.classList.contains('is-3d')) {
+      if (this.svg.firstChild) this.clear();
       return;
     }
     
@@ -180,6 +186,12 @@ export class ResonanceRings {
       }
       
       // Apply to element
+      const center = this.regionCenterCache[regionName];
+      if (center && center !== bloom.center) {
+        bloom.center = center;
+        bloom.element.setAttribute('cx', center.x);
+        bloom.element.setAttribute('cy', center.y);
+      }
       bloom.element.setAttribute('r', radius);
       bloom.element.setAttribute('opacity', Math.max(0, opacity));
       
@@ -248,7 +260,8 @@ export class ResonanceRings {
           bloom.element.parentNode.removeChild(bloom.element);
         }
       }
-      this.activeBlooms[regionName] = [];
+      this.activeBlooms[regionName].length = 0;
+      this.lastSpawnTime[regionName] = 0;
     }
   }
   

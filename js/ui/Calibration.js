@@ -59,6 +59,8 @@ export class Calibration {
     
     return new Promise((resolve) => {
       this.calibrationResolve = resolve;
+      // Avoid a permanently disabled button if input is interrupted.
+      this.calibrationTimeout = setTimeout(() => this.finishCalibration(), this.calibrationDuration + 1000);
     });
   }
   
@@ -73,7 +75,7 @@ export class Calibration {
     this.calibrationProgress = Math.min(elapsed / this.calibrationDuration, 1);
     
     // Collect sample
-    this.calibrationSamples.push(levelDb);
+    if (Number.isFinite(levelDb)) this.calibrationSamples.push(levelDb);
     
     // Check if calibration is complete
     if (elapsed >= this.calibrationDuration) {
@@ -88,9 +90,9 @@ export class Calibration {
     if (!this.isCalibrating) return;
     
     this.isCalibrating = false;
+    clearTimeout(this.calibrationTimeout);
     
-    if (this.calibrationSamples.length < 10) {
-      console.warn('Not enough calibration samples');
+    if (this.calibrationSamples.length < 10 || this.calibrationSamples.every(level => level <= -120)) {
       if (this.calibrationResolve) {
         this.calibrationResolve({ success: false });
         this.calibrationResolve = null;
@@ -116,27 +118,17 @@ export class Calibration {
     const variance = this.calibrationSamples.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) / this.calibrationSamples.length;
     const stdDev = Math.sqrt(variance);
     
-    // Set noise floor above ambient level
-    // Use median + 2*stdDev or median + IQR, whichever is more conservative
-    const suggestedNoiseFloor = Math.max(
-      median + stdDev * 2,
-      median + iqr * 1.5,
-      median + 5 // Minimum 5dB above median
-    );
-    
-    // Clamp to reasonable range
-    this.noiseFloor = clamp(Math.round(suggestedNoiseFloor), -70, -30);
-    
-    // Suggest gain based on peak levels
-    const maxLevel = sorted[sorted.length - 1];
-    if (maxLevel < -50) {
-      // Very quiet environment, suggest higher gain
-      this.gain = clamp(this.gain * 1.5, 1.0, 2.5);
-    } else if (maxLevel > -20) {
-      // Loud environment, suggest lower gain
-      this.gain = clamp(this.gain * 0.7, 0.5, 1.5);
-    }
-    
+    // The analyzer reports post-gain dB. Compensate for any gain change
+    // before setting the threshold so the measured margin stays valid.
+    const previousGain = this.gain;
+    if (p75 < -50) this.gain *= 1.5;
+    else if (p75 > -20) this.gain *= 0.7;
+    this.gain = clamp(Math.round(this.gain * 10) / 10, ...this.config.gainRange);
+    const gainShift = 20 * Math.log10(this.gain / previousGain);
+    // Keep individual knocks or clicks from shifting the entire noise floor.
+    const suggestedNoiseFloor = median + Math.max(5, iqr * 1.5) + gainShift;
+    this.noiseFloor = clamp(Math.round(suggestedNoiseFloor), ...this.config.noiseFloorRange);
+
     const results = {
       success: true,
       noiseFloor: this.noiseFloor,
@@ -164,7 +156,7 @@ export class Calibration {
     }
     
     // Emit settings change
-    this.emitChange();
+    this.emitChange({ gain: this.gain, noiseFloor: this.noiseFloor });
   }
   
   /**
@@ -174,6 +166,7 @@ export class Calibration {
     if (!this.isCalibrating) return;
     
     this.isCalibrating = false;
+    clearTimeout(this.calibrationTimeout);
     this.calibrationSamples = [];
     
     if (this.calibrationResolve) {
@@ -182,145 +175,38 @@ export class Calibration {
     }
   }
   
-  /**
-   * Set gain manually
-   */
-  setGain(value) {
-    this.gain = clamp(value, this.config.gainRange[0], this.config.gainRange[1]);
-    this.emitChange();
-  }
-  
-  /**
-   * Set noise floor manually
-   */
-  setNoiseFloor(value) {
-    this.noiseFloor = clamp(value, -80, -20);
-    this.emitChange();
-  }
-  
-  /**
-   * Set glow intensity
-   */
-  setGlowIntensity(value) {
-    this.glowIntensity = clamp(value, 0.1, 3.0);
-    this.emitChange();
-  }
-  
-  /**
-   * Set particles enabled
-   */
-  setParticlesEnabled(enabled) {
-    this.particlesEnabled = enabled;
-    this.emitChange();
-  }
-  
-  /**
-   * Set cascade enabled
-   */
-  setCascadeEnabled(enabled) {
-    this.cascadeEnabled = enabled;
-    this.emitChange();
-  }
-  
-  /**
-   * Set cymatics enabled
-   */
-  setCymaticsEnabled(enabled) {
-    this.cymaticsEnabled = enabled;
-    this.emitChange();
-  }
-  
-  /**
-   * Set cymatics position mode
-   */
-  setCymaticsPosition(mode) {
-    this.cymaticsPosition = mode;
-    this.emitChange();
-  }
-  
-  /**
-   * Set tuner enabled
-   */
-  setTunerEnabled(enabled) {
-    this.tunerEnabled = enabled;
-    this.emitChange();
-  }
-  
-  /**
-   * Set frequency reference enabled
-   */
-  setFreqRefEnabled(enabled) {
-    this.freqRefEnabled = enabled;
-    this.emitChange();
-  }
-  
-  /**
-   * Set color theme
-   */
-  setColorTheme(theme) {
-    this.colorTheme = theme;
-    this.emitChange();
-  }
-  
-  /**
-   * Set visualization preset
-   */
-  setVizPreset(preset) {
-    this.vizPreset = preset;
-    this.emitChange();
-  }
-  
-  /**
-   * Apply settings from object
-   */
+  // Preserve the public setters used by clients of window.resonanceApp.
+  setGain(gain) { this.applySettings({ gain }); }
+  setNoiseFloor(noiseFloor) { this.applySettings({ noiseFloor }); }
+  setGlowIntensity(glowIntensity) { this.applySettings({ glowIntensity }); }
+  setParticlesEnabled(particlesEnabled) { this.applySettings({ particlesEnabled }); }
+  setCascadeEnabled(cascadeEnabled) { this.applySettings({ cascadeEnabled }); }
+  setCymaticsEnabled(cymaticsEnabled) { this.applySettings({ cymaticsEnabled }); }
+  setCymaticsPosition(cymaticsPosition) { this.applySettings({ cymaticsPosition }); }
+  setTunerEnabled(tunerEnabled) { this.applySettings({ tunerEnabled }); }
+  setFreqRefEnabled(freqRefEnabled) { this.applySettings({ freqRefEnabled }); }
+  setColorTheme(colorTheme) { this.applySettings({ colorTheme }); }
+  setVizPreset(vizPreset) { this.applySettings({ vizPreset }); }
+
+  // Saved values can come from older versions. Validate each field separately
+  // so one malformed setting cannot break the app or poison the audio graph.
   applySettings(settings) {
-    if (settings.gain !== undefined) {
-      this.gain = clamp(settings.gain, this.config.gainRange[0], this.config.gainRange[1]);
+    if (!settings || typeof settings !== 'object') return;
+    const valid = {};
+    if (Number.isFinite(settings.gain)) valid.gain = clamp(settings.gain, ...this.config.gainRange);
+    if (Number.isFinite(settings.noiseFloor)) valid.noiseFloor = clamp(settings.noiseFloor, ...this.config.noiseFloorRange);
+    if (Number.isFinite(settings.glowIntensity)) valid.glowIntensity = clamp(settings.glowIntensity, 0.3, 2);
+    for (const key of ['particlesEnabled', 'cascadeEnabled', 'cymaticsEnabled', 'tunerEnabled', 'freqRefEnabled']) {
+      if (typeof settings[key] === 'boolean') valid[key] = settings[key];
     }
-    
-    if (settings.noiseFloor !== undefined) {
-      this.noiseFloor = clamp(settings.noiseFloor, -80, -20);
-    }
-    
-    if (settings.glowIntensity !== undefined) {
-      this.glowIntensity = clamp(settings.glowIntensity, 0.1, 3.0);
-    }
-    
-    if (settings.particlesEnabled !== undefined) {
-      this.particlesEnabled = settings.particlesEnabled;
-    }
-    
-    if (settings.cascadeEnabled !== undefined) {
-      this.cascadeEnabled = settings.cascadeEnabled;
-    }
-    
-    if (settings.cymaticsEnabled !== undefined) {
-      this.cymaticsEnabled = settings.cymaticsEnabled;
-    }
-    
-    if (settings.cymaticsPosition !== undefined) {
-      this.cymaticsPosition = settings.cymaticsPosition;
-    }
-    
-    if (settings.tunerEnabled !== undefined) {
-      this.tunerEnabled = settings.tunerEnabled;
-    }
-    
-    if (settings.freqRefEnabled !== undefined) {
-      this.freqRefEnabled = settings.freqRefEnabled;
-    }
-    
-    if (settings.colorTheme !== undefined) {
-      this.colorTheme = settings.colorTheme;
-    }
-    
-    if (settings.vizPreset !== undefined) {
-      this.vizPreset = settings.vizPreset;
-    }
-    
-    this.emitChange();
+    if (['region', 'center'].includes(settings.cymaticsPosition)) valid.cymaticsPosition = settings.cymaticsPosition;
+    if (['default', 'earth', 'ocean', 'sunset', 'mono'].includes(settings.colorTheme)) valid.colorTheme = settings.colorTheme;
+    if (['subtle', 'standard', 'dramatic'].includes(settings.vizPreset)) valid.vizPreset = settings.vizPreset;
+    if (!Object.keys(valid).length) return;
+    Object.assign(this, valid);
+    this.emitChange(valid);
   }
-  
+
   /**
    * Get current settings
    */
@@ -343,12 +229,10 @@ export class Calibration {
   /**
    * Emit settings change event
    */
-  emitChange() {
-    if (this.onSettingsChange) {
-      this.onSettingsChange(this.getSettings());
-    }
+  emitChange(changed) {
+    this.onSettingsChange?.(this.getSettings(), changed);
   }
-  
+
   /**
    * Update level tracking
    * @param {number} levelDb - Current audio level in dB
@@ -415,7 +299,6 @@ export class Calibration {
     try {
       const settings = this.getSettings();
       localStorage.setItem('resonance-calibration', JSON.stringify(settings));
-      console.log('Settings saved:', settings);
     } catch (e) {
       console.warn('Could not save settings:', e);
     }
@@ -430,8 +313,7 @@ export class Calibration {
       if (saved) {
         const settings = JSON.parse(saved);
         this.applySettings(settings);
-        console.log('Settings loaded:', settings);
-        return settings;
+        return this.getSettings();
       }
     } catch (e) {
       console.warn('Could not load settings:', e);

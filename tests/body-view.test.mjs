@@ -56,3 +56,19 @@ test('blocked browser storage does not prevent changing views', async () => {
   await view.selectMode('3d');
   assert.equal(view.mode, '3d');
 });
+
+test('a failed 3D load after choosing 2D releases its resources and permits retry', async () => {
+  const { view } = makeView();
+  const renderer = view.three;
+  let reject;
+  view.threePromise = new Promise((_, fail) => { reject = fail; });
+  const loading = view.selectMode('3d');
+  await view.selectMode('2d');
+  const message = view.status.textContent;
+  reject(new Error('Model timed out'));
+  await loading;
+  assert.equal(view.mode, '2d');
+  assert.equal(renderer.destroyed, true);
+  assert.equal(view.threePromise, null);
+  assert.equal(view.status.textContent, message);
+});

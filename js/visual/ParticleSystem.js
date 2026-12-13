@@ -5,7 +5,8 @@
  */
 
 import { VISUAL_CONFIG, FREQUENCY_REGIONS } from '../config.js';
-import { randomRange, randomInt, clamp } from '../utils/math.js';
+import { randomRange, clamp } from '../utils/math.js';
+import { motionPreference } from './Effects.js';
 
 // Adjacent region mapping for gravitation
 const ADJACENT_REGIONS = {
@@ -47,6 +48,11 @@ export class ParticleSystem {
     
     // Track burst timeouts for cleanup (#17)
     this._burstTimeouts = [];
+    if (typeof ResizeObserver !== 'undefined') {
+      // Existing trajectories are in the old canvas coordinate system.
+      this.observer = new ResizeObserver(() => this.clear());
+      this.observer.observe(this.container);
+    }
     
     // Initialize spawn timers for each region
     for (const regionName of Object.keys(this.regions)) {
@@ -106,6 +112,11 @@ export class ParticleSystem {
    */
   update(regionIntensities, regionBounds, deltaTime, dominantFrequency = 0) {
     if (!this.isEnabled) return;
+    if (motionPreference?.matches) {
+      if (this.activeParticles.length) this.clear();
+      return;
+    }
+    if (!this.activeParticles.length && !dominantFrequency && !Object.keys(regionIntensities).length) return;
     
     const now = performance.now();
     
@@ -142,7 +153,7 @@ export class ParticleSystem {
     // Potentially spawn new particles for active regions
     for (const [regionName, intensity] of Object.entries(regionIntensities)) {
       if (intensity >= this.config.particleSpawnThreshold) {
-        this.maybeSpawnParticle(regionName, intensity, regionBounds, now);
+        this.maybeSpawnParticle(regionName, intensity, regionBounds, now, deltaTime);
       }
     }
     
@@ -153,7 +164,8 @@ export class ParticleSystem {
   /**
    * Maybe spawn a new particle for a region
    */
-  maybeSpawnParticle(regionName, intensity, regionBounds, now) {
+  maybeSpawnParticle(regionName, intensity, regionBounds, now, deltaTime = 1000 / 60) {
+    if (motionPreference?.matches || this.activeParticles.length >= this.maxParticles) return;
     const bounds = regionBounds?.[regionName];
     if (!bounds) return;
     
@@ -173,7 +185,9 @@ export class ParticleSystem {
     };
     
     // Check spawn probability
-    const spawnChance = intensity * this.config.particleSpawnRate;
+    // The configuration is a rate per 60 Hz frame. A 120 Hz display must not
+    // double the number of particles emitted by the same sound.
+    const spawnChance = intensity * this.config.particleSpawnRate * Math.max(0, deltaTime) * .06;
     if (Math.random() > spawnChance) return;
     
     // Get available particle from pool
@@ -279,8 +293,8 @@ export class ParticleSystem {
     // Style the element
     const el = particle.element;
     el.style.display = 'block';
-    el.style.left = startX + 'px';
-    el.style.top = startY + 'px';
+    el.style.left = el.style.top = '0';
+    el.style.transform = `translate(${startX}px, ${startY}px) translate(-50%, -50%)`;
     el.style.width = size + 'px';
     el.style.height = size + 'px';
     el.style.backgroundColor = config.glowHex;
@@ -372,20 +386,11 @@ export class ParticleSystem {
         : 1 - (progress - 0.3) / 0.7 * 0.5;
       
       // Pulse size with dominant frequency
-      const pulseSize = particle.baseSize * baseSizeFactor * pulseFactor;
-      
-      // Update element
+      // Move, scale and fade the existing glow together. Rewriting layout and
+      // rasterising a new shadow on every particle every frame is expensive.
       const el = particle.element;
-      el.style.transform = `translate(-50%, -50%)`;
-      el.style.left = x + 'px';
-      el.style.top = y + 'px';
-      el.style.width = pulseSize + 'px';
-      el.style.height = pulseSize + 'px';
+      el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${baseSizeFactor * pulseFactor})`;
       el.style.opacity = opacity;
-      
-      // Update glow intensity with pulse
-      const glowSize = pulseSize * 2 * pulseFactor;
-      el.style.boxShadow = `0 0 ${glowSize}px ${particle.color}, 0 0 ${glowSize * 2}px ${particle.color}`;
     }
   }
   
@@ -443,6 +448,8 @@ export class ParticleSystem {
    * Clear all active particles
    */
   clear() {
+    for (const id of this._burstTimeouts) clearTimeout(id);
+    this._burstTimeouts = [];
     for (const particle of this.activeParticles) {
       this.returnToPool(particle);
     }
@@ -479,13 +486,8 @@ export class ParticleSystem {
    * Destroy and clean up
    */
   destroy() {
+    this.observer?.disconnect();
     this.clear();
-    
-    // Cancel pending burst timeouts (#17)
-    for (const id of this._burstTimeouts) {
-      clearTimeout(id);
-    }
-    this._burstTimeouts = [];
     
     for (const particle of this.pool) {
       if (particle.element.parentNode) {

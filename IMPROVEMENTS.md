@@ -1,4 +1,6 @@
-# Resonance Body Map — Improvement & Feature Roadmap
+# Sonolux — Archived improvement roadmap
+
+This list preserves earlier proposals and implementation notes. Some descriptions and status markers predate v1.9.0. See the [current feature guide](README.md) and [quality review](docs/quality-review-2026-12-13.md) for verified behaviour and remaining checks.
 
 ## Status Legend
 - ✅ Implemented

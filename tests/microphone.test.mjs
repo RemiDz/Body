@@ -8,6 +8,32 @@ class FakeAudioContext extends EventTarget {
 }
 globalThis.window = { AudioContext: FakeAudioContext };
 
+class BlockedContext extends FakeAudioContext {
+  state = 'suspended';
+  resume() { return new Promise(() => {}); }
+}
+
+for (const cancel of [false, true]) {
+  test(`a blocked microphone context can be ${cancel ? 'cancelled immediately' : 'retried after five seconds'}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.property(window, 'AudioContext', BlockedContext);
+    const getUserMedia = t.mock.fn();
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    const analyzer = new AudioAnalyzer();
+    analyzer.onError = t.mock.fn();
+    const starting = analyzer.init();
+    const context = analyzer.audioContext;
+    if (cancel) await analyzer.destroy();
+    else t.mock.timers.tick(5000);
+    assert.equal(await starting, false);
+    assert.equal(context.state, 'closed');
+    assert.equal(analyzer.audioContext, null);
+    assert.equal(getUserMedia.mock.callCount(), 0);
+    assert.equal(analyzer.onError.mock.callCount(), cancel ? 0 : 1);
+    if (!cancel) assert.match(analyzer.onError.mock.calls[0].arguments[0].message, /try again/i);
+  });
+}
+
 test('denied microphone permission is not requested a second time', async () => {
   let calls = 0;
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {

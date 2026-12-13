@@ -49,3 +49,67 @@ test('out-of-range and non-finite frequencies do not activate a region', () => {
     assert.equal(mapper.getRegionNameForFrequency(f), null);
   }
 });
+
+test('high notes outside the measured harmonic profile remain audible on the map', () => {
+  const mapper = new FrequencyMapper();
+  const analyzer = new AudioAnalyzer();
+  const peaks = [{ frequency: 65, amplitude: 0.8 }, { frequency: 130, amplitude: 0.7 },
+    { frequency: 1020, amplitude: 0.6 }];
+  const harmonicProfile = analyzer.buildHarmonicProfile(65, peaks);
+  mapper.update({ isActive: true, peaks, dominantFrequency: 65, fundamentalConfidence: 1, harmonicProfile });
+  assert.ok(mapper.targetIntensities.crown > 0.5);
+  assert.ok(Math.abs(mapper.targetIntensities.sacral - 0.7 * 1.2 * 0.5 / Math.sqrt(2)) < 1e-6);
+});
+
+test('a shared edge blends both sides continuously even with off-centre reference notes', () => {
+  const mapper = new FrequencyMapper();
+  for (const edge of [98, 165, 247, 370, 494, 740]) {
+    mapper.reset();
+    mapper.processPeak({ frequency: edge - 0.001, amplitude: 1 });
+    const below = { ...mapper.targetIntensities };
+    mapper.reset();
+    mapper.processPeak({ frequency: edge, amplitude: 1 });
+    for (const [region, intensity] of Object.entries(mapper.targetIntensities)) {
+      assert.ok(Math.abs(below[region] - intensity) < 0.001, `${edge} Hz in ${region}`);
+    }
+  }
+});
+
+test('a confident new note can take over before the previous glow fades', () => {
+  const mapper = new FrequencyMapper();
+  const play = frequency => {
+    mapper.update({ isActive: true, dominantFrequency: frequency, fundamentalConfidence: 1,
+      peaks: [{ frequency, amplitude: 1 }] }, 100);
+    return mapper.getDominantRegion()?.name;
+  };
+  assert.equal(play(65), 'root');
+  assert.equal(play(440), 'throat');
+});
+
+
+test('real harmonic profiles preserve both the pitch and overtone blends at every shared edge', () => {
+  const mapper = new FrequencyMapper();
+  const analyzer = new AudioAnalyzer();
+  const measure = (frequency, order) => {
+    mapper.reset();
+    const fundamental = frequency / order;
+    const peaks = [{ frequency, amplitude: 1 }];
+    if (order === 2) peaks.push({ frequency: fundamental, amplitude: 0.1 });
+    const harmonicProfile = analyzer.buildHarmonicProfile(fundamental, peaks);
+    mapper.update({ isActive: true, peaks, dominantFrequency: fundamental, fundamentalConfidence: 1, harmonicProfile });
+    return { ...mapper.targetIntensities };
+  };
+  for (const edge of [98, 165, 247, 370, 494, 740]) {
+    for (const order of [1, 2]) {
+      const below = measure(edge - 0.01, order);
+      const above = measure(edge, order);
+      for (const region of Object.keys(above)) {
+        assert.ok(Math.abs(above[region] - below[region]) < 0.002, `jump at ${edge} Hz in ${region}`);
+      }
+      const lower = getRegionForFrequency(edge - 0.01).name;
+      const upper = getRegionForFrequency(edge).name;
+      assert.ok(above[upper] > 0.15);
+      assert.equal(above[lower], above[upper]);
+    }
+  }
+});

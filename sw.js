@@ -1,10 +1,12 @@
 /**
- * Resonance Body Map - Service Worker
+ * Sonolux - Service Worker
  * Offline caching that works on GitHub Pages (repo sub-path) and any hosted scope.
  */
 
 // Bump together with the version shown in index.html on each release
-const CACHE_NAME = 'resonance-v1.8.0';
+const scopePath = new URL(self.registration.scope).pathname;
+const CACHE_PREFIX = scopePath === '/' ? 'resonance-v' : 'sonolux-' + scopePath + '-v';
+const CACHE_NAME = CACHE_PREFIX + '1.9.1';
 
 // Network-first: a slow network falls back to the cache after this long
 const NETWORK_TIMEOUT_MS = 3000;
@@ -25,8 +27,10 @@ const ASSETS = [
   'js/audio/FrequencyMapper.js',
   'js/audio/NoiseGate.js',
   'js/visual/BodyRenderer.js',
+  'js/visual/Effects.js',
   'js/visual/BodyView.js',
   'js/visual/Body3DRenderer.js',
+  'js/visual/BodyLight.js',
   'js/vendor/three/three.module.min.js',
   'js/vendor/three/three.core.min.js',
   'js/visual/GlowEngine.js',
@@ -49,6 +53,7 @@ const ASSETS = [
   'js/ui/InstrumentGuide.js',
   'js/ui/AudioFileInput.js',
   'js/ui/AudioTransport.js',
+  'js/ui/DemoTrack.js',
   'js/utils/easing.js',
   'js/utils/math.js',
   'js/utils/ThemeManager.js',
@@ -69,66 +74,51 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((names) => Promise.all(names.filter(n => n.startsWith('resonance-v') && n !== CACHE_NAME).map(n => caches.delete(n))))
+      .then((names) => Promise.all(names.filter(n => n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME).map(n => caches.delete(n))))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-
-  // Skip cross-origin requests (e.g., Google Fonts)
-  if (new URL(event.request.url).origin !== self.location.origin) return;
-
-  // Network-first so deployed fixes reach installed PWAs without a sw.js
-  // change (cache-first served stale modules forever); cache when offline.
   const request = event.request;
+  if (request.method !== 'GET' || !request.url.startsWith(self.registration.scope)) return;
 
-  const fromNetwork = fetch(request).then(async (response) => {
-    if (response && response.status === 200 && response.type === 'basic') {
-      const cloned = response.clone();
-      try {
-        const cache = await caches.open(CACHE_NAME);
-        await cache.put(request, cloned);
-      } catch (_) { /* Storage eviction must not break a working network response. */ }
-    }
-    return response;
-  });
-  event.waitUntil(fromNetwork.catch(() => {}));
+  // Only serve the app shell and static assets. Local media, partial requests
+  // and unrelated pages must never be copied into the offline cache.
+  if (request.headers.has('range')) return;
+  const url = new URL(request.url);
+  const navigation = request.mode === 'navigate' || request.destination === 'document';
+  if (navigation) url.search = '';
+  if (!ASSETS.includes(url.href)) return;
 
-  const fromCache = () => caches.match(request).then((cached) => {
-    if (cached) return cached;
-    // Offline fallback for navigation
-    if (request.mode === 'navigate' || request.destination === 'document') {
-      return caches.match(toScopeUrl('index.html'));
-    }
-    return undefined;
-  });
+  const network = fetch(request);
+  // A slow cache write must not hold up the working network response.
+  event.waitUntil(network.then(response => {
+    if (response.status !== 200 || response.type !== 'basic' || response.redirected || request.url !== url.href) return;
+    const copy = response.clone();
+    return caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
+  }).catch(() => {}));
 
-  const offline = () => new Response('', { status: 503, statusText: 'Service Unavailable' });
-
-  event.respondWith(new Promise((resolve) => {
-    let settled = false;
-    const finish = (response) => {
-      if (!settled && response) {
-        settled = true;
-        resolve(response);
+  const fallback = async (failedResponse) => {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(url.href);
+      if (cached) return cached;
+      if (navigation) {
+        const homepage = await cache.match(toScopeUrl('index.html'));
+        if (homepage) return homepage;
       }
-    };
+    } catch (_) { /* Cache storage may be unavailable. */ }
+    return failedResponse || new Response('', { status: 503, statusText: 'Service Unavailable' });
+  };
 
-    // Slow network: serve the cached copy, the fetch still refreshes the cache
-    const timer = setTimeout(() => fromCache().then(cached => finish(cached || offline())).catch(() => finish(offline())), NETWORK_TIMEOUT_MS);
-
-    fromNetwork
-      .then((response) => {
-        clearTimeout(timer);
-        finish(response);
-      })
-      .catch(() => {
-        clearTimeout(timer);
-        fromCache().then((cached) => finish(cached || offline())).catch(() => finish(offline()));
-      });
-  }));
+  let timer;
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(() => resolve(fallback()), NETWORK_TIMEOUT_MS);
+  });
+  const result = network.then(response => response.status >= 500 ? fallback(response) : response,
+    () => fallback());
+  event.respondWith(Promise.race([result, timeout]).finally(() => clearTimeout(timer)));
 });
 
 self.addEventListener('message', (event) => {

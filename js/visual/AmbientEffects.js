@@ -4,7 +4,7 @@
  */
 
 import { clamp, randomRange, lerp } from '../utils/math.js';
-import { easeInOutSine } from '../utils/easing.js';
+import { motionPreference } from './Effects.js';
 
 export class AmbientEffects {
   constructor(containerElement, options = {}) {
@@ -57,14 +57,21 @@ export class AmbientEffects {
     if (this.isAnimating) return;
     
     this.isAnimating = true;
+    motionPreference?.addEventListener?.('change', this.onMotionChange);
     this.animate();
   }
+
+  onMotionChange = () => {
+    if (this.animationFrame) cancelAnimationFrame(this.animationFrame);
+    this.animate();
+  };
   
   /**
    * Stop ambient animations
    */
   stop() {
     this.isAnimating = false;
+    motionPreference?.removeEventListener?.('change', this.onMotionChange);
     
     if (this.animationFrame) {
       cancelAnimationFrame(this.animationFrame);
@@ -89,7 +96,7 @@ export class AmbientEffects {
       this.updateOrb(orb, elapsed);
     }
     
-    this.animationFrame = requestAnimationFrame(this.animate);
+    this.animationFrame = motionPreference?.matches ? null : requestAnimationFrame(this.animate);
   }
   
   /**
@@ -133,6 +140,8 @@ export class AmbientEffects {
    * Set color tint based on active regions
    */
   setColorTint(color) {
+    if (color === this.tint) return;
+    this.tint = color;
     // Apply color tint to orbs
     for (const orb of this.orbs) {
       // Extract RGB from color and create semi-transparent version
@@ -148,6 +157,8 @@ export class AmbientEffects {
    * Reset color to default
    */
   resetColor() {
+    if (!this.tint) return;
+    this.tint = null;
     for (let i = 0; i < this.orbs.length; i++) {
       const orb = this.orbs[i];
       // Reset to original colors from CSS

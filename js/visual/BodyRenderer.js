@@ -5,6 +5,7 @@
 
 import { FREQUENCY_REGIONS, UI_CONFIG } from '../config.js';
 import { clamp } from '../utils/math.js';
+import { motionPreference } from './Effects.js';
 
 export class BodyRenderer {
   constructor(containerElement, options = {}) {
@@ -43,6 +44,7 @@ export class BodyRenderer {
       }
       
       const svgText = await response.text();
+      if (this.destroyed) return false;
       
       // Create a temporary container to parse SVG
       const temp = document.createElement('div');
@@ -63,6 +65,8 @@ export class BodyRenderer {
       
       // Cache individual element references for performance
       this.cacheElements();
+      this.layoutLabels();
+      this.ground = this.svgElement.querySelector('#ground-pulse');
       
       this.isLoaded = true;
       
@@ -83,6 +87,70 @@ export class BodyRenderer {
       }
       
       return false;
+    }
+  }
+
+  // Keep the names legible outside the silhouette, clear of the active glow.
+  // Derive every leader from the same centre as the corresponding sound.
+  layoutLabels() {
+    const layer = this.svgElement.querySelector('#labels-layer');
+    if (!layer) return;
+    const labels = layer.querySelectorAll('.chakra-label');
+    const organs = layer.querySelectorAll('.organ-label');
+    const names = Object.keys(this.regions);
+    labels.forEach((text, i) => {
+      const name = names.find(key => this.regions[key].label.toUpperCase() === text.textContent.trim());
+      const centre = this.energyElements[name];
+      if (!centre) return;
+      const direction = i % 2 ? 1 : -1;
+      const x = Number(centre.getAttribute('cx'));
+      const y = Number(centre.getAttribute('cy'));
+      const colour = `var(--color-${name.toLowerCase()}-glow, ${this.regions[name].glowHex})`;
+      const line = document.createElementNS(layer.namespaceURI, 'line');
+      line.setAttribute('x1', x + direction * 13);
+      line.setAttribute('x2', x + direction * 45);
+      line.setAttribute('y1', y);
+      line.setAttribute('y2', y);
+      line.setAttribute('stroke-width', '.55');
+      line.style.stroke = colour;
+      line.style.opacity = '.65';
+      const dot = document.createElementNS(layer.namespaceURI, 'circle');
+      dot.setAttribute('cx', x + direction * 45);
+      dot.setAttribute('cy', y);
+      dot.setAttribute('r', '1.4');
+      dot.style.fill = colour;
+      layer.append(line, dot);
+
+      text.textContent = this.regions[name].label;
+      text.setAttribute('text-anchor', direction === -1 ? 'end' : 'start');
+      text.setAttribute('x', x + direction * 50);
+      text.setAttribute('y', y);
+      text.setAttribute('dy', '.34em');
+      text.style.fill = 'var(--text-bright, #edf6f8)';
+      text.style.fontFamily = 'var(--font-body, sans-serif)';
+      text.style.fontWeight = '600';
+      text.style.letterSpacing = 'normal';
+    });
+
+    const sizeLabels = () => {
+      const svg = this.svgElement;
+      const scale = svg?.getScreenCTM()?.a;
+      if (!(scale > 0)) return;
+      // Size text in CSS pixels while retaining the SVG's native letterboxing.
+      const available = (svg.getBoundingClientRect().width / 2 - 5) / scale - 50;
+      const size = clamp(12 / scale, 4.25, Math.min(13, available / 6));
+      labels.forEach(text => text.setAttribute('font-size', size));
+      organs.forEach(text => {
+        text.style.visibility = scale < 2.55 ? 'hidden' : '';
+        text.setAttribute('font-size', '3.2');
+        text.style.fill = 'var(--text-bright, #edf6f8)';
+      });
+    };
+    sizeLabels();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.labelObserver?.disconnect();
+      this.labelObserver = new ResizeObserver(sizeLabels);
+      this.labelObserver.observe(this.container);
     }
   }
   
@@ -140,10 +208,44 @@ export class BodyRenderer {
         this.spineNodeElements[regionName] = element;
       }
     }
-    // Handle thirdEye specifically
-    const thirdEyeNode = this.svgElement.querySelector('#spine-node-thirdeye');
-    if (thirdEyeNode) {
-      this.spineNodeElements['thirdEye'] = thirdEyeNode;
+    // Bind the bundled SVG's fixed colours to the same live theme as WebGL.
+    for (const name of regionNames) {
+      const suffix = name.toLowerCase();
+      const colour = `var(--color-${suffix}, ${this.regions[name].colorHex})`;
+      // The SVG embeds alpha inside RGBA. Applying a second opacity to those
+      // values dimmed organs on activation. Use one opacity channel per paint.
+      for (const organ of this.organElements[name]) {
+        organ.style.stroke = colour;
+        organ.setAttribute('stroke-opacity', '.38');
+        if (organ.getAttribute('fill') !== 'none') {
+          organ.style.fill = colour;
+          organ.setAttribute('fill-opacity', '.065');
+        }
+      }
+      this.spineNodeElements[name]?.style.setProperty('fill', colour);
+      for (const stop of this.svgElement.querySelectorAll(`#glow-${suffix} stop`)) {
+        stop.style.setProperty('stop-color', colour);
+      }
+    }
+    const outline = this.svgElement.querySelector('#body-outline');
+    if (outline) {
+      outline.style.stroke = 'color-mix(in srgb, var(--field, #c4cbed) 58%, transparent)';
+    }
+    // Vertical lines have a zero-width bounding box, so use SVG coordinates
+    // for both their gradients and the shared glow filter.
+    const filter = this.svgElement.querySelector('#energy-line-glow');
+    filter?.setAttribute('filterUnits', 'userSpaceOnUse');
+    for (const { id, regions } of spineConnections) {
+      const gradient = this.svgElement.querySelector(`#${id.replace('line-', '')}`);
+      const line = this.spineLineElements[id]?.element;
+      if (!gradient || !line) continue;
+      gradient.setAttribute('gradientUnits', 'userSpaceOnUse');
+      gradient.setAttribute('y1', line.getAttribute('y1'));
+      gradient.setAttribute('y2', line.getAttribute('y2'));
+      gradient.querySelectorAll('stop').forEach((stop, i) => {
+        const name = regions[i];
+        stop.style.setProperty('stop-color', `var(--color-${name.toLowerCase()}, ${this.regions[name].colorHex})`);
+      });
     }
   }
   
@@ -188,6 +290,33 @@ export class BodyRenderer {
     
     // Update spine lines and nodes based on adjacent region intensities
     this.updateSpineLines(intensityMap);
+    this.updateGround(intensityMap);
+  }
+
+  // A lightweight underfoot ripple for the labelled SVG and WebGL fallback.
+  updateGround(intensities) {
+    if (!this.ground) return;
+    let peak = 0, name;
+    for (const [region, level] of Object.entries(intensities)) {
+      if (level > peak && this.regions[region]) { name = region; peak = level; }
+    }
+    if (peak < .012) {
+      if (this.groundActive) this.ground.style.opacity = '0';
+      this.groundActive = false;
+      return;
+    }
+    this.groundActive = true;
+    const colour = this.regions[name].glowHex;
+    this.ground.style.fill = this.ground.style.stroke = colour;
+    this.ground.style.opacity = String(Math.min(1, peak * 1.4));
+    const clock = performance.now() / 1200;
+    for (let i = 1; i <= 2; i++) {
+      const t = motionPreference?.matches ? i / 3 : (clock + i / 2) % 1;
+      const ellipse = this.ground.children[i];
+      ellipse.setAttribute('rx', 12 + t * 27);
+      ellipse.setAttribute('ry', 2.5 + t * 5.5);
+      ellipse.style.opacity = String(1 - t);
+    }
   }
   
   /**
@@ -198,7 +327,7 @@ export class BodyRenderer {
     const FLOW_THRESHOLD = 0.08; // Threshold to activate flow animation
     
     // Update spine lines (glow based on average of connected regions)
-    for (const [lineId, lineData] of Object.entries(this.spineLineElements)) {
+    for (const lineData of Object.values(this.spineLineElements)) {
       const [region1, region2] = lineData.regions;
       const intensity1 = intensityMap[region1] || 0;
       const intensity2 = intensityMap[region2] || 0;
@@ -344,6 +473,7 @@ export class BodyRenderer {
     
     // Reset spine lines and nodes (otherwise they stay lit and flowing after stop)
     this.updateSpineLines({});
+    this.updateGround({});
     
     // Reset all organ elements
     for (const organs of Object.values(this.organElements)) {
@@ -445,6 +575,7 @@ export class BodyRenderer {
    * Destroy and clean up
    */
   destroy() {
+    this.labelObserver?.disconnect();
     this.reset();
     this.container.innerHTML = '';
     this.svgElement = null;

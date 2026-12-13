@@ -27,10 +27,10 @@ export class Screenshot {
     } finally { URL.revokeObjectURL(url); }
   }
 
-  static async drawBody(ctx, bodyRenderer, appRect) {
+  static async drawBody(ctx, bodyRenderer, appRect, pixelRatio = 0) {
     if (bodyRenderer?.mode === '3d' && bodyRenderer.three) {
       // Render and copy in the same task; no persistent GPU drawing buffer needed.
-      const source = bodyRenderer.three.captureCanvas();
+      const source = bodyRenderer.three.captureCanvas(pixelRatio);
       const r = source.getBoundingClientRect();
       ctx.drawImage(source, r.left - appRect.left, r.top - appRect.top, r.width, r.height);
     } else if (bodyRenderer?.svgElement) {
@@ -41,41 +41,107 @@ export class Screenshot {
     }
   }
 
+  static stageScale(stage, width, height, landscape, mode) {
+    // The 2D labels extend to both edges of the SVG. Only the unlabelled
+    // 3D view can bleed into the side margins of a portrait export.
+    const widthFraction = landscape ? .58 : mode === '3d' ? 1.24 : .96;
+    return Math.min(width * widthFraction / stage.width,
+      height * (landscape ? .92 : .69) / stage.height);
+  }
+
   static async createCanvas(bodyRenderer) {
-    const container = document.getElementById('app');
-    if (!container) throw new Error('No visualization to capture');
-    const rect = container.getBoundingClientRect();
-    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    const app = document.getElementById('app');
+    const stage = document.getElementById('bodyContainer')?.getBoundingClientRect();
+    if (!app || !stage?.width || !stage.height) throw new Error('No visualization to capture');
+    const { width, height } = app.getBoundingClientRect();
+    const scale = Math.min(3, Math.max(2, window.devicePixelRatio || 1),
+      Math.sqrt(8_000_000 / (width * height)), 4096 / Math.max(width, height));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(rect.width * scale); canvas.height = Math.round(rect.height * scale);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);
-    ctx.fillStyle = getComputedStyle(document.body).backgroundColor || '#08080c';
-    ctx.fillRect(0, 0, rect.width, rect.height);
-    await this.drawBody(ctx, bodyRenderer, rect);
 
-    for (const overlay of document.querySelectorAll('#bodyContainer canvas:not(.body-3d-canvas), #bodyContainer > svg')) {
+    // Freeze the reading and artwork before decoding any SVG. A note can
+    // change or end while the browser is still composing the image.
+    const theme = getComputedStyle(document.body);
+    const token = name => theme.getPropertyValue('--' + name).trim();
+    const text = selector => document.querySelector(selector)?.textContent.trim() || '';
+    const display = document.getElementById('frequencyDisplay');
+    const active = display?.classList.contains('has-pitch');
+    const frequency = active ? text('.freq-number') + ' Hz' : '';
+    const pitch = active ? text('#freqNote') + '  ·  ' + text('#freqRegion') : '';
+    const timer = document.getElementById('sessionTimer');
+    const duration = timer?.getAttribute('aria-hidden') === 'false' ? timer.textContent : '';
+    const accent = active ? getComputedStyle(display.querySelector('.freq-number')).color : token('accent');
+    const landscape = width / height > 1.2;
+    const unit = Math.min(width, height);
+    const cx = width * (landscape ? .68 : .5), cy = height * (landscape ? .5 : .44);
+    const fit = this.stageScale(stage, width, height, landscape, bodyRenderer?.mode);
+
+    // Use the live palette and body orientation, excluding the controls,
+    // microphone status and any private filename from the shared image.
+    const background = ctx.createRadialGradient(cx, cy, 0, cx, cy, unit * .7);
+    background.addColorStop(0, token('bg-surface'));
+    background.addColorStop(1, token('bg-deep'));
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.save();
+    ctx.translate(cx - stage.width * fit / 2, cy - stage.height * fit / 2);
+    ctx.scale(fit, fit);
+    ctx.beginPath();
+    ctx.rect(0, 0, stage.width, stage.height);
+    ctx.clip();
+    const body = this.drawBody(ctx, bodyRenderer, stage, fit * scale);
+    const layers = [];
+    for (const overlay of document.querySelectorAll('#bodyContainer > canvas, #bodyContainer > svg')) {
       const r = overlay.getBoundingClientRect();
-      if (!r.width || !r.height || getComputedStyle(overlay).display === 'none') continue;
-      const source = overlay.tagName.toLowerCase() === 'svg' ? await this.svgImage(overlay) : overlay;
-      ctx.drawImage(source, r.left - rect.left, r.top - rect.top, r.width, r.height);
+      const style = getComputedStyle(overlay);
+      if (!r.width || !r.height || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
+      const svg = overlay.tagName.toLowerCase() === 'svg';
+      const source = svg ? this.svgImage(overlay)
+        : typeof createImageBitmap === 'function' ? createImageBitmap(overlay) : overlay;
+      // The serialized SVG already includes its computed opacity.
+      layers.push({ source, r, depth: Number(style.zIndex) || 0, alpha: svg ? 1 : Number(style.opacity) });
     }
-    for (const selector of ['#appTitle', '#freqNote', '.freq-value', '#freqRegion', '#sessionTimer']) {
-      const element = document.querySelector(selector);
-      if (!element || !element.textContent.trim()) continue;
-      const style = getComputedStyle(element);
-      const parent = getComputedStyle(element.parentElement);
-      if (style.visibility === 'hidden' || style.display === 'none' || parent.visibility === 'hidden') continue;
+    const particles = [];
+    for (const element of document.querySelectorAll('#particlesContainer .particle')) {
       const r = element.getBoundingClientRect();
-      ctx.fillStyle = style.color;
-      ctx.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(element.textContent.replace(/\s+/g, ' ').trim(), r.left - rect.left + r.width / 2, r.top - rect.top + r.height / 2);
+      if (!r.width || !r.height) continue;
+      const style = getComputedStyle(element);
+      particles.push({ r, alpha: Number(style.opacity), color: style.backgroundColor });
     }
-    ctx.fillStyle = getComputedStyle(document.body).color;
-    ctx.globalAlpha = .45; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('sonolux.app · Sound into light', rect.width / 2, rect.height - 16);
-    ctx.globalAlpha = 1;
+    layers.sort((a, b) => a.depth - b.depth);
+    const [, ...images] = await Promise.all([body, ...layers.map(layer => layer.source)]);
+    layers.forEach(({ r, alpha }, i) => {
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(images[i], r.left - stage.left, r.top - stage.top, r.width, r.height);
+      images[i].close?.();
+    });
+    for (const { r, alpha, color } of particles) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = ctx.shadowColor = color;
+      ctx.shadowBlur = r.width * 2;
+      ctx.beginPath();
+      ctx.arc(r.left - stage.left + r.width / 2, r.top - stage.top + r.height / 2, r.width / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    const labelX = width * (landscape ? .24 : .5);
+    const labelWidth = width * (landscape ? .38 : .9);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label = (value, fraction, size, color, font = 'font-body') => {
+      ctx.fillStyle = color;
+      ctx.font = `${size * unit}px ${token(font)}`;
+      ctx.fillText(value, labelX, height * fraction, labelWidth);
+    };
+    label(text('#appTitle'), landscape ? .32 : .055, .061, token('text-bright'), 'font-display');
+    label(frequency || 'Sound into light', landscape ? .48 : .835, .072, accent, 'font-display');
+    if (pitch) label(pitch, landscape ? .57 : .9, .034, token('text-bright'));
+    label('sonolux.app' + (duration ? '   ·   ' + duration : ''), landscape ? .7 : .962, .027, token('text-dim'));
     return canvas;
   }
 

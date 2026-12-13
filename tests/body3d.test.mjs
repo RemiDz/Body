@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { decodeBodyGeometry, clampView, BODY_POINTS } from '../js/visual/Body3DRenderer.js';
+import { Body3DRenderer, decodeBodyGeometry, clampView, BODY_POINTS } from '../js/visual/Body3DRenderer.js';
+import { LightTrail } from '../js/visual/BodyLight.js';
 import { Screenshot } from '../js/ui/Screenshot.js';
 
 const bytes = await readFile(new URL('../assets/body3d.bin', import.meta.url));
@@ -47,6 +48,40 @@ test('damaged models fail before allocating a graphics scene', () => {
   assert.throws(() => decodeBodyGeometry(new ArrayBuffer(4)), /Incomplete/);
   assert.throws(() => decodeBodyGeometry(new ArrayBuffer(16)), /Invalid/);
   assert.throws(() => decodeBodyGeometry(buffer.slice(0, -4)), /Invalid/);
+  for (const part of ['positions', 'normals', 'indices']) {
+    const copy = buffer.slice(0);
+    decodeBodyGeometry(copy)[part][0] = part === 'indices' ? model.positions.length : NaN;
+    assert.throws(() => decodeBodyGeometry(copy), /geometry/);
+  }
+});
+
+test('a stationary reduced-motion scene renders on sound or capture, without redundant GPU passes', t => {
+  const previous = globalThis.document;
+  globalThis.document = { hidden: false, body: { classList: { contains: () => false } } };
+  t.after(() => { globalThis.document = previous; });
+  let draws = 0;
+  const renderer = Object.assign(Object.create(Body3DRenderer.prototype), {
+    trail: new LightTrail(), idle: true, motionQuery: { matches: true }, intensities: {}, palette: [],
+    renderer: { render() { draws++; } }, body: { rotation: { set() {} } },
+    view: { pitch: 0, yaw: 0, zoom: 1 }, camera: { zoom: 1 },
+    material: { uniforms: {
+      motion: { value: 0 }, seconds: { value: 0 },
+      lightMode: { value: 0 }, energy: { value: new Float32Array(7) },
+      colours: { value: Array.from({ length: 7 }, () => ({ set() {} })) },
+    } },
+  });
+  renderer.draw(0);
+  for (let frame = 1; frame <= 60; frame++) renderer.draw(frame * 16.67, false);
+  assert.equal(draws, 1);
+  renderer.intensities = { heart: .7 };
+  renderer.draw(1100, false);
+  renderer.draw(1200, false);
+  assert.equal(draws, 2);
+  renderer.captureCanvas();
+  assert.equal(draws, 3);
+  globalThis.document.hidden = true;
+  renderer.draw(1300);
+  assert.equal(draws, 3);
 });
 
 test('all seven sound regions have ordered 3D anchors', () => {
@@ -67,6 +102,36 @@ test('3D screenshots contain a freshly rendered body canvas at its real position
   const renderer = { mode: '3d', three: { captureCanvas() { calls.push('render'); return source; } } };
   await Screenshot.drawBody({ drawImage(...args) { calls.push(args); } }, renderer, { left: 10, top: 20 });
   assert.deepEqual(calls, ['render', [source, 20, 60, 300, 450]]);
+});
+
+test('HD capture uses a bounded temporary drawing buffer and immediately restores the live view', async () => {
+  const calls = [];
+  const scene = Object.assign(Object.create(Body3DRenderer.prototype), {
+    active: true,
+    container: { getBoundingClientRect: () => ({ width: 800, height: 1250 }) },
+    renderer: {
+      getPixelRatio: () => 1,
+      domElement: { width: 1600, height: 2500 },
+      setViewport: (...args) => assert.deepEqual(args, [0, 0, 800, 1250]),
+      setDrawingBufferSize: (w, h, ratio) => calls.push(w * h * ratio * ratio),
+    },
+    draw: () => calls.push('draw'),
+    resize: () => calls.push('restore'),
+  });
+  scene.captureCanvas(4);
+  assert.deepEqual(calls, [4_000_000, 'draw']);
+  await Promise.resolve();
+  assert.deepEqual(calls, [4_000_000, 'draw', 'restore', 'draw']);
+});
+
+test('portrait PNG exports keep side labels inside the image without shrinking 3D', () => {
+  for (const [width, height] of [[320, 568], [390, 844], [768, 1024]]) {
+    const stage = { width: width - 32, height: height * .42 };
+    const fit = Screenshot.stageScale(stage, width, height, false, '2d');
+    assert.ok(stage.width * fit <= width * .96 + 1e-6);
+    assert.ok(stage.height * fit <= height * .69 + 1e-6);
+    assert.ok(Screenshot.stageScale(stage, width, height, false, '3d') > fit);
+  }
 });
 
 test('2D screenshots include the rendered SVG body', async t => {

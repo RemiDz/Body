@@ -3,7 +3,7 @@
  * Maps detected frequencies to body regions
  */
 
-import { FREQUENCY_REGIONS, VISUAL_CONFIG, getRegionForFrequency } from '../config.js';
+import { FREQUENCY_REGIONS, VISUAL_CONFIG, getRegionForFrequency, getResonanceStrength } from '../config.js';
 import { clamp, smoothstep, expDecay } from '../utils/math.js';
 
 export class FrequencyMapper {
@@ -34,6 +34,7 @@ export class FrequencyMapper {
    * Reset all region intensities to 0
    */
   reset() {
+    this.fundamentalRegion = null;
     for (const regionName of Object.keys(this.regions)) {
       this.intensities[regionName] = 0;
       this.targetIntensities[regionName] = 0;
@@ -45,19 +46,19 @@ export class FrequencyMapper {
     this.dominantHistory = [];
   }
   
-  /**
-   * Get neighboring regions for boundary blending
-   * @param {string} regionName - Name of the region
-   * @returns {Object} { prev, next } - neighbor region names or null
-   */
   getRegionNameForFrequency(frequency) {
     return getRegionForFrequency(frequency)?.name || null;
   }
 
-  isOvertoneOf(frequency, fundamental) {
+  isOvertoneOf(frequency, fundamental, profile) {
     const ratio = frequency / fundamental;
     const h = Math.round(ratio);
-    return h >= 2 && Math.abs(ratio / h - 1) < 0.04;
+    if (h < 2 || h > 12) return false;
+    if (!profile) return Math.abs(ratio / h - 1) < 0.012;
+    // Suppress only the measured peak which the profile will add back.
+    // High independent tones alongside low drones must still reach the map.
+    const harmonic = profile[h - 1];
+    return harmonic?.present && harmonic.frequency === frequency;
   }
 
   getNeighborRegions(regionName) {
@@ -96,14 +97,16 @@ export class FrequencyMapper {
           // Overtones of the detected fundamental are weighted by
           // processHarmonicProfile below; lighting them at full strength here
           // let a note's harmonics outshine its own region.
-          if (f0 && this.isOvertoneOf(peak.frequency, f0)) continue;
-          this.processPeak(peak);
+          if (f0 && audioData.harmonicProfile && this.isOvertoneOf(peak.frequency, f0, audioData.harmonicProfile)) continue;
+          const measuredBase = audioData.harmonicProfile?.[0];
+          this.processPeak(f0 && measuredBase?.present && measuredBase.frequency === peak.frequency
+            ? { frequency: f0, amplitude: peak.amplitude } : peak);
         }
       }
       
       // Process harmonic profile if available
       if (audioData.harmonicProfile && audioData.dominantFrequency > 0) {
-        this.processHarmonicProfile(audioData.harmonicProfile, audioData.dominantFrequency);
+        this.processHarmonicProfile(audioData.harmonicProfile);
       }
     }
 
@@ -137,94 +140,41 @@ export class FrequencyMapper {
    * Process a single frequency peak and update target intensities
    * Implements resonance-based intensity with boundary blending
    */
-  processPeak(peak) {
-    const { frequency, amplitude } = peak;
-    
-    if (frequency < 30 || frequency > 2000) return;
-    
-    // Find primary region
+  processPeak({ frequency, amplitude }, overtone = false) {
     const primary = this.getRegionNameForFrequency(frequency);
-    if (!primary) return;
-    
+    if (!primary || !Number.isFinite(amplitude) || amplitude <= 0) return;
+
     const cfg = this.regions[primary];
-    const width = cfg.max - cfg.min;
-    const center = cfg.center || (cfg.min + cfg.max) / 2;
-    
-    // Calculate resonance strength (Gaussian curve)
-    const distance = Math.abs(frequency - center);
-    const halfWidth = width / 2;
-    const sigma = halfWidth * 0.7;
-    const resonance = Math.exp(-(distance * distance) / (2 * sigma * sigma));
-    
-    // Track resonance value
-    this.resonanceValues[primary] = Math.max(this.resonanceValues[primary], resonance);
-    
-    // Fixed-Hz boundary blend zone (perceptually consistent across regions)
-    const blend = 20; // Hz
-    let wPrimary = 1;
-    
+    // Overtone amplitudes already have a harmonic-order weight.
+    const resonance = overtone ? 1 : getResonanceStrength(frequency, primary);
+    if (!overtone) this.resonanceValues[primary] = Math.max(this.resonanceValues[primary], resonance);
+
+    const blend = 20;
     const { prev, next } = this.getNeighborRegions(primary);
-    
-    // Blend with previous region near lower boundary
-    if (prev && frequency < cfg.min + blend) {
-      const t = smoothstep(cfg.min, cfg.min + blend, frequency);
-      wPrimary = 0.5 + 0.5 * t;
-      const wPrev = 0.5 * (1 - t);
-      if (wPrev > 0.05) {
-        const prevIntensity = amplitude * wPrev * resonance * this.config.glowIntensityMultiplier;
-        this.targetIntensities[prev] = Math.max(this.targetIntensities[prev], prevIntensity);
-      }
-    }
-    
-    // Blend with next region near upper boundary
-    if (next && frequency > cfg.max - blend) {
-      const t = smoothstep(cfg.max - blend, cfg.max, frequency);
-      const wNext = 0.5 * t;
-      wPrimary = Math.min(wPrimary, 1 - wNext);
-      if (wNext > 0.05) {
-        const nextIntensity = amplitude * wNext * resonance * this.config.glowIntensityMultiplier;
-        this.targetIntensities[next] = Math.max(this.targetIntensities[next], nextIntensity);
-      }
-    }
-    
-    // Apply intensity to primary region
-    const intensity = amplitude * wPrimary * resonance * this.config.glowIntensityMultiplier;
-    this.targetIntensities[primary] = Math.max(this.targetIntensities[primary], intensity);
+    const lower = prev ? 0.5 * (1 - smoothstep(cfg.min, cfg.min + blend, frequency)) : 0;
+    const upper = next ? 0.5 * smoothstep(cfg.max - blend, cfg.max, frequency) : 0;
+    const strength = amplitude * resonance;
+    this.applyContribution(primary, strength * (1 - lower - upper), overtone);
+    if (lower > 0) this.applyContribution(prev, strength * lower, overtone);
+    if (upper > 0) this.applyContribution(next, strength * upper, overtone);
   }
-  
-  /**
-   * Process harmonic profile for accurate harmonic cascading
-   */
-  processHarmonicProfile(harmonicProfile, fundamental) {
-    if (!harmonicProfile || harmonicProfile.length === 0) return;
-    
+
+  applyContribution(name, strength, overtone) {
+    if (overtone) this.harmonicContributions[name] = Math.max(this.harmonicContributions[name], strength);
+    const intensity = strength * this.config.glowIntensityMultiplier;
+    this.targetIntensities[name] = Math.max(this.targetIntensities[name], intensity);
+  }
+
+  processHarmonicProfile(harmonicProfile) {
     for (const harmonic of harmonicProfile) {
-      if (!harmonic.present || harmonic.amplitude < 0.1) continue;
-      
-      const freq = harmonic.frequency;
-      
-      for (const [regionName, config] of Object.entries(this.regions)) {
-        if (this.getRegionNameForFrequency(freq) === regionName) {
-          const harmonicWeight = 1 / Math.sqrt(harmonic.harmonic);
-          const contribution = harmonic.amplitude * harmonicWeight * 0.5;
-          
-          this.harmonicContributions[regionName] = Math.max(
-            this.harmonicContributions[regionName],
-            contribution
-          );
-          
-          const intensity = contribution * this.config.glowIntensityMultiplier;
-          this.targetIntensities[regionName] = Math.max(
-            this.targetIntensities[regionName],
-            intensity
-          );
-          
-          break;
-        }
-      }
+      // The first harmonic is the measured pitch. Adding it a second time
+      // without blending used to make the brightest colour jump at every edge.
+      if (harmonic.harmonic < 2 || !harmonic.present || harmonic.amplitude < 0.1) continue;
+      const amplitude = harmonic.amplitude * 0.5 / Math.sqrt(harmonic.harmonic);
+      this.processPeak({ frequency: harmonic.frequency, amplitude }, true);
     }
   }
-  
+
   /**
    * Get the dominant region (highest intensity) with improved stability
    * Uses hysteresis and dominant history tracking to prevent flickering
@@ -244,13 +194,16 @@ export class FrequencyMapper {
     
     const peakThreshold = this.config.peakThreshold ?? 0.2;
     if (maxIntensity < peakThreshold) {
+      this.lastDominant = null;
+      this.dominantHistory.length = 0;
       return null;
     }
 
     // The region of the detected fundamental is what the note "is"; overtone
     // regions can be brighter (crown spans a wide band) but shouldn't name it.
     const fr = this.fundamentalRegion;
-    if (fr && (this.intensities[fr] || 0) >= peakThreshold * 0.5) {
+    const hasFundamental = fr && (this.intensities[fr] || 0) >= peakThreshold * 0.5;
+    if (hasFundamental) {
       dominant = fr;
       maxIntensity = this.intensities[fr];
     }
@@ -281,7 +234,7 @@ export class FrequencyMapper {
       const notStrongEnough = cand < cur * SWITCH_MARGIN;
       const notFrequentEnough = counts[dominant] < this.dominantHistory.length * 0.6;
       
-      if (recentlySwitched || (notStrongEnough && notFrequentEnough)) {
+      if (!hasFundamental && cur >= peakThreshold && (recentlySwitched || (notStrongEnough && notFrequentEnough))) {
         // Keep previous dominant - not strong enough or too soon to switch
         dominant = this.lastDominant;
         maxIntensity = cur;
@@ -290,8 +243,8 @@ export class FrequencyMapper {
         this.lastDominant = dominant;
         this.lastDominantTime = now;
       }
-    } else {
-      // First dominant or same as before
+    } else if (!this.lastDominant) {
+      // Re-reading the same note must not restart the hold timer.
       this.lastDominant = dominant;
       this.lastDominantTime = now;
     }

@@ -6,17 +6,27 @@
 
 import { FREQUENCY_REGIONS } from '../config.js';
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const A4 = 440;
-const A4_MIDI = 69;
+import { pitchForFrequency } from './FrequencyDisplay.js';
+
+export function rangeLabel(region) {
+  return region.min + '–' + (region === FREQUENCY_REGIONS.crown ? '' : '<') + region.max + ' Hz';
+}
 
 export class FrequencyReference {
   constructor() {
     this.regions = FREQUENCY_REGIONS;
-    this.overlay = null;
     this.tunerElement = null;
     this.isReferenceVisible = false;
     this.isTunerMode = false;
+    this.list = globalThis.document?.getElementById('regionList');
+    this.rangeButton = globalThis.document?.getElementById('rangeBtn');
+    if (this.list) {
+      this.list.innerHTML = Object.entries(this.regions).reverse().map(([name, cfg]) =>
+        `<div class="band" id="band-${name}" style="--band:var(--color-${name.toLowerCase()}-glow)">
+          <span class="band-light"></span><span class="band-name">${cfg.label}</span>
+          <span class="band-range">${rangeLabel(cfg)}</span><span class="band-note">${cfg.note}</span>
+        </div>`).join('');
+    }
   }
 
   toggleReference() {
@@ -28,29 +38,16 @@ export class FrequencyReference {
     }
   }
 
-  showReference() {
-    this.hideReference();
-    this.overlay = document.createElement('div');
-    this.overlay.className = 'freq-reference-overlay';
+  showReference() { this.setRanges(true); }
+  hideReference() { this.setRanges(false); }
 
-    const rows = Object.entries(this.regions).reverse().map(([, cfg]) => {
-      return `<div class="freq-ref-row">
-        <span class="freq-ref-color" style="background:${cfg.colorHex}"></span>
-        <span class="freq-ref-label">${cfg.label}</span>
-        <span class="freq-ref-range">${cfg.min}–${cfg.max} Hz</span>
-        <span class="freq-ref-note">${cfg.note}</span>
-      </div>`;
-    }).join('');
-
-    this.overlay.innerHTML = rows;
-    document.getElementById('app')?.appendChild(this.overlay);
-    this.isReferenceVisible = true;
-  }
-
-  hideReference() {
-    this.overlay?.remove();
-    this.overlay = null;
-    this.isReferenceVisible = false;
+  setRanges(visible) {
+    this.isReferenceVisible = visible;
+    this.list?.parentElement.classList.toggle('show-ranges', visible);
+    if (this.rangeButton) {
+      this.rangeButton.textContent = visible ? 'Hide ranges' : 'Show ranges';
+      this.rangeButton.setAttribute('aria-pressed', String(visible));
+    }
   }
 
   // ---- Tuner Mode ----
@@ -58,6 +55,7 @@ export class FrequencyReference {
   enableTuner() {
     if (this.tunerElement) return;
     this.isTunerMode = true;
+    this.lastNote = undefined;
 
     this.tunerElement = document.createElement('div');
     this.tunerElement.className = 'tuner-display';
@@ -70,6 +68,7 @@ export class FrequencyReference {
       <div class="tuner-cents-value">0 cents</div>
     `;
 
+    this.resetTuner();
     const freqDisplay = document.getElementById('frequencyDisplay');
     if (freqDisplay) {
       freqDisplay.parentNode.insertBefore(this.tunerElement, freqDisplay.nextSibling);
@@ -95,15 +94,13 @@ export class FrequencyReference {
    * Update tuner display with current frequency
    */
   updateTuner(frequency) {
-    if (!this.isTunerMode || !this.tunerElement || frequency <= 0) return;
-
-    const midi = 12 * Math.log2(frequency / A4) + A4_MIDI;
-    const nearestMidi = Math.round(midi);
-    const cents = Math.round((midi - nearestMidi) * 100);
-
-    const noteIndex = ((nearestMidi % 12) + 12) % 12;
-    const octave = Math.floor(nearestMidi / 12) - 1;
-    const noteName = NOTE_NAMES[noteIndex] + octave;
+    if (!this.isTunerMode || !this.tunerElement) return;
+    const pitch = pitchForFrequency(frequency);
+    if (!pitch) { this.resetTuner(); return; }
+    const { note: noteName, cents } = pitch;
+    if (this.lastNote === noteName && this.lastCents === cents) return;
+    this.lastNote = noteName;
+    this.lastCents = cents;
 
     const noteEl = this.tunerElement.querySelector('.tuner-note');
     const markerEl = this.tunerElement.querySelector('.tuner-cents-marker');
@@ -112,7 +109,7 @@ export class FrequencyReference {
     if (noteEl) noteEl.textContent = noteName;
     if (centsEl) {
       const sign = cents > 0 ? '+' : '';
-      centsEl.textContent = `${sign}${cents} cents`;
+      centsEl.textContent = `${sign}${cents} ${Math.abs(cents) === 1 ? 'cent' : 'cents'}`;
     }
     if (markerEl) {
       // Map -50..+50 cents to 0%..100% position
@@ -132,7 +129,8 @@ export class FrequencyReference {
   }
 
   resetTuner() {
-    if (!this.tunerElement) return;
+    if (!this.tunerElement || this.lastNote === null) return;
+    this.lastNote = null;
     this.tunerElement.querySelector('.tuner-note').textContent = '--';
     this.tunerElement.querySelector('.tuner-cents-value').textContent = 'Waiting for a tone';
     const marker = this.tunerElement.querySelector('.tuner-cents-marker');

@@ -57,6 +57,24 @@ export class AudioAnalyzer {
     return /iPad|iPhone|iPod/.test(navigator.userAgent) || 
            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   }
+
+  _createAnalyser() {
+    const node = this.audioContext.createAnalyser();
+    // Keep at least 2.5 cycles of the lowest tone on high-rate interfaces.
+    // Otherwise a 30 Hz peak can land in the DC exclusion zone.
+    const sampleRate = this.audioContext.sampleRate || this.config.sampleRate;
+    const minimumSize = 2 ** Math.ceil(Math.log2(2.5 * sampleRate / this.config.minFrequency));
+    node.fftSize = Math.max(this.config.fftSize, Math.min(32768, minimumSize));
+    node.smoothingTimeConstant = this.config.smoothingTimeConstant;
+    node.minDecibels = this.config.minDecibels;
+    node.maxDecibels = this.config.maxDecibels;
+    return node;
+  }
+
+  _binSize() {
+    return (this.audioContext?.sampleRate || this.config.sampleRate) /
+      (this.analyser?.fftSize || this.config.fftSize);
+  }
   
   /**
    * Enumerate available audio input devices
@@ -73,6 +91,25 @@ export class AudioAnalyzer {
       return [];
     }
   }
+
+  // A browser can leave resume() pending until another gesture. Limit
+  // just the context unlock, not the user's microphone permission prompt.
+  async _resumeForMicrophone() {
+    let timer, cancel;
+    const deadline = new Promise((resolve, reject) => {
+      cancel = resolve;
+      timer = setTimeout(() => reject(new Error(
+        'Audio could not start. Return to this tab and tap the microphone to try again.'
+      )), 5000);
+    });
+    this._cancelStartupResume = cancel;
+    try {
+      await Promise.race([this.audioContext.resume(), deadline]);
+    } finally {
+      clearTimeout(timer);
+      if (this._cancelStartupResume === cancel) this._cancelStartupResume = null;
+    }
+  }
   
   /**
    * Initialize the audio system and request microphone access
@@ -80,6 +117,7 @@ export class AudioAnalyzer {
    */
   async init() {
     const initializationId = ++this._initializationId;
+    this._cancelStartupResume?.();
     const isIOS = AudioAnalyzer.isIOS();
     console.log('AudioAnalyzer init started, iOS detected:', isIOS);
     
@@ -100,10 +138,13 @@ export class AudioAnalyzer {
       console.log('AudioContext created, state:', this.audioContext.state);
       
       // iOS Safari REQUIRES explicit resume() during user gesture
-      if (this.audioContext.state === 'suspended') {
+      if (this.audioContext.state === 'suspended' || this.audioContext.state === 'interrupted') {
         console.log('Resuming suspended AudioContext...');
-        await this.audioContext.resume();
+        await this._resumeForMicrophone();
         if (initializationId !== this._initializationId) return false;
+        if (this.audioContext.state !== 'running') {
+          throw new Error('Audio is paused. Return to this tab and tap the microphone to try again.');
+        }
         console.log('AudioContext resumed, state:', this.audioContext.state);
       }
       
@@ -118,7 +159,7 @@ export class AudioAnalyzer {
       // Request microphone access with iOS-compatible constraints
       // iOS Safari: Simpler constraints work better
       let audioConstraints;
-      if (isIOS) {
+      if (isIOS && !this.config.audioDeviceId) {
         // Start with very simple constraints for iOS
         audioConstraints = { audio: true };
       } else {
@@ -176,13 +217,7 @@ export class AudioAnalyzer {
       // iOS Safari: Boost gain by default (iOS has lower input levels)
       this.gainNode.gain.value = isIOS ? 3.0 : 1.0;
       
-      // Create analyzer node with iOS-friendly settings
-      this.analyser = this.audioContext.createAnalyser();
-      // iOS: Use 4096 for ~10.8Hz bins (better low-freq resolution than 2048)
-      this.analyser.fftSize = isIOS ? 4096 : this.config.fftSize;
-      this.analyser.smoothingTimeConstant = this.config.smoothingTimeConstant;
-      this.analyser.minDecibels = this.config.minDecibels;
-      this.analyser.maxDecibels = this.config.maxDecibels;
+      this.analyser = this._createAnalyser();
       
       // Connect the audio graph
       this.source.connect(this.gainNode);
@@ -213,7 +248,7 @@ export class AudioAnalyzer {
         this.stream = null;
       }
       if (this.audioContext) {
-        try { this.audioContext.close(); } catch (_) {}
+        try { this.audioContext.close().catch(() => {}); } catch (_) { /* Preserve the original startup error. */ }
         this.audioContext = null;
       }
       
@@ -227,7 +262,7 @@ export class AudioAnalyzer {
       } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
         userError = new Error('Microphone is in use by another application. Please close other apps and try again.');
       } else if (error.name === 'OverconstrainedError') {
-        userError = new Error('Microphone does not support requested settings. Trying default settings...');
+        userError = new Error('The requested microphone or settings are unavailable. Check your input device and try again.');
       } else if (error.name === 'SecurityError') {
         userError = new Error('Microphone access blocked. Please use HTTPS or localhost.');
       } else if (error.name === 'AbortError') {
@@ -247,8 +282,10 @@ export class AudioAnalyzer {
    */
   async initFromAudioElement(audioElement, outputVolume = 1) {
     this._initializationId++;
+    this._cancelStartupResume?.();
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass && !this.audioContext) return false;
       if (!this.audioContext) {
         this.audioContext = new AudioContextClass();
       }
@@ -264,16 +301,16 @@ export class AudioAnalyzer {
       
       // Disconnect previous source and gain if any
       if (this.source) {
-        try { this.source.disconnect(); } catch (_) {}
+        try { this.source.disconnect(); } catch (_) { /* Already disconnected. */ }
         this.source = null;
       }
       if (this.gainNode) {
-        try { this.gainNode.disconnect(); } catch (_) {}
+        try { this.gainNode.disconnect(); } catch (_) { /* Already disconnected. */ }
         this.gainNode = null;
       }
       
       if (this.outputGainNode) {
-        try { this.outputGainNode.disconnect(); } catch (_) {}
+        try { this.outputGainNode.disconnect(); } catch (_) { /* Already disconnected. */ }
         this.outputGainNode = null;
       }
 
@@ -288,13 +325,7 @@ export class AudioAnalyzer {
       this.gainNode = this.audioContext.createGain();
       this.gainNode.gain.value = 1.0;
       
-      if (!this.analyser) {
-        this.analyser = this.audioContext.createAnalyser();
-        this.analyser.fftSize = this.config.fftSize;
-        this.analyser.smoothingTimeConstant = this.config.smoothingTimeConstant;
-        this.analyser.minDecibels = this.config.minDecibels;
-        this.analyser.maxDecibels = this.config.maxDecibels;
-      }
+      if (!this.analyser) this.analyser = this._createAnalyser();
       
       // Keep playback volume separate from analysis sensitivity. Muting the
       // speakers must not mute the visualization (or amplify speaker output).
@@ -328,8 +359,8 @@ export class AudioAnalyzer {
     if (!this.isInitialized || !context) return false;
     if (context.state === 'suspended' || context.state === 'interrupted') await context.resume();
     if (initializationId !== this._initializationId || context !== this.audioContext || activityId !== this._activityId) return false;
-    this.isActive = true;
-    return true;
+    this.isActive = context.state === 'running';
+    return this.isActive;
   }
 
   /** Suspend without leaving an unhandled rejection if Stop closes the context. */
@@ -393,10 +424,12 @@ export class AudioAnalyzer {
     
     // Calculate bin size for frequency mapping
     const sampleRate = this.audioContext.sampleRate;
-    const binSize = sampleRate / this.analyser.fftSize;
+    const binSize = this._binSize();
     
-    // Find peaks
-    const peaks = this.findPeaks(binSize);
+    // The smoothed FFT can retain a previous note after the time-domain
+    // window has gone completely silent.
+    const band = { peakDb: -120, peakPower: 0 };
+    const peaks = this._cachedRMS > 0 ? this.findPeaks(binSize, band) : [];
     
     // Use cached RMS level for overall activity detection
     const rmsLevel = this._cachedRMS;
@@ -404,7 +437,7 @@ export class AudioAnalyzer {
     // Determine dominant frequency using improved fundamental estimation
     // This reduces octave/harmonic jumps by preferring the base tone
     const dominant = peaks.length > 0 ? peaks[0] : null;
-    const dominantFrequency = this.estimateFundamental(peaks);
+    const dominantFrequency = this.estimateFundamental(peaks, band.peakPower);
     
     // Check if audio is active (above noise floor)
     const isActive = dominant !== null && dominant.db > this.config.noiseFloor;
@@ -413,7 +446,8 @@ export class AudioAnalyzer {
       peaks,
       dominantFrequency,
       dominantAmplitude: dominant ? dominant.amplitude : 0,
-      dominantDb: dominant ? dominant.db : this.config.minDecibels,
+      // Calibration needs the actual input level even below the current gate.
+      dominantDb: band.peakDb,
       fundamentalConfidence: this.fundamentalConfidence,
       harmonicProfile: this.harmonicProfile,
       rmsLevel,
@@ -424,205 +458,152 @@ export class AudioAnalyzer {
   }
   
   /**
-   * Improved fundamental frequency estimation using:
-   * 1. Harmonic Product Spectrum (HPS)
-   * 2. Peak-based harmonic analysis
-   * 3. Autocorrelation for low frequencies (especially on iOS)
-   * 4. Onset detection for transient reset
-   * 5. Temporal smoothing
+   * Use a measured harmonic series to choose a pitch. Refine low notes in
+   * the time domain only when the two estimates point to the same period.
    */
-  estimateFundamental(peaks) {
-    if (!peaks || peaks.length === 0) {
-      // Decay tracking during silence so the next note isn't compared to a stale one
-      this.updateFundamentalTracking(0, 0);
+  estimateFundamental(peaks, peakPower = 0) {
+    if (!peaks?.length) {
+      this.resetPitchTracking();
       return 0;
     }
-    
-    const binSize = this.audioContext.sampleRate / this.analyser.fftSize;
-    
-    // Onset detection: reset smoother on transients (use cached RMS - #29)
-    const currentRMS = (this._rmsFrameId === this._frameCounter) ? this._cachedRMS : this.calculateRMS();
-    const isOnset = this.prevRMS > 0 && currentRMS / (this.prevRMS + 1e-10) > this.onsetThreshold;
+
+    const currentRMS = this._rmsFrameId === this._frameCounter ? this._cachedRMS : this.calculateRMS();
+    if (this.prevRMS > 0 && currentRMS / this.prevRMS > this.onsetThreshold) this.resetPitchTracking();
     this.prevRMS = currentRMS;
-    
-    if (isOnset) {
-      // Reset fundamental tracking on transient — allows fast snap to new pitch
-      this.lastFundamental = 0;
-      this.fundamentalConfidence = 0;
-    }
-    
-    // Method 1: Harmonic Product Spectrum
-    const hpsResult = this.harmonicProductSpectrum(peaks, binSize);
-    
-    // Method 2: Peak-based harmonic analysis
-    const peakResult = this.estimateFundamentalFromPeaks(peaks);
-    
-    // Method 3: Autocorrelation for low frequencies (< 150 Hz), especially useful on iOS
-    let acResult = { frequency: 0, confidence: 0 };
-    const lowestPeakFreq = peaks.length > 0 ? Math.min(...peaks.map(p => p.frequency)) : 999;
-    if (lowestPeakFreq < 200 || (AudioAnalyzer.isIOS() && peaks[0]?.frequency < 300)) {
-      acResult = this.autocorrelationPitch();
-    }
-    
-    // Combine results from all methods
-    let bestFreq = 0;
-    let bestConfidence = 0;
-    
-    // Gather all candidates
-    const candidates = [hpsResult, peakResult];
-    if (acResult.confidence > 0.2) {
-      candidates.push(acResult);
-    }
-    
-    // Sort by confidence
-    candidates.sort((a, b) => b.confidence - a.confidence);
-    
-    if (candidates.length > 0 && candidates[0].confidence > 0) {
-      bestFreq = candidates[0].frequency;
-      bestConfidence = candidates[0].confidence;
-      
-      // If top two agree (within harmonic relationship), boost confidence
-      if (candidates.length > 1 && candidates[1].confidence > 0.15) {
-        const ratio = Math.max(candidates[0].frequency, candidates[1].frequency) /
-          Math.max(1e-6, Math.min(candidates[0].frequency, candidates[1].frequency));
-        const nearInt = Math.abs(ratio - Math.round(ratio));
-        if (nearInt < 0.08) {
-          // They agree — use the lower one (more likely fundamental)
-          bestFreq = Math.min(candidates[0].frequency, candidates[1].frequency);
-          bestConfidence = Math.min(1, bestConfidence * 1.2);
-        }
+
+    let { frequency, confidence } = this.estimateFundamentalFromPeaks(peaks, peakPower);
+    if (frequency > 0 && frequency < 200) {
+      const ac = this.autocorrelationPitch(frequency);
+      if (ac.confidence > 0.99 && Math.abs(ac.frequency / frequency - 1) < 0.01) {
+        frequency = clamp(ac.frequency, this.config.minFrequency, this.config.maxFrequency);
       }
     }
-    
-    // Build harmonic profile
-    if (bestFreq > 0) {
-      this.harmonicProfile = this.buildHarmonicProfile(bestFreq, peaks);
-    }
-    
-    // Apply temporal smoothing
-    this.updateFundamentalTracking(bestFreq, bestConfidence);
-    
-    return this.lastFundamental;
+
+    this.updateFundamentalTracking(frequency, confidence);
+    // Remove sub-cent jitter at exact region boundaries. Keep the unrounded
+    // estimate internally so slow sweeps continue to accumulate.
+    const pitch = Math.round(this.lastFundamental * 100) / 100;
+    this.harmonicProfile = pitch ? this.buildHarmonicProfile(pitch, peaks) : [];
+    return pitch;
+  }
+
+  _matchesHarmonic(frequency, target, binSize) {
+    const tolerance = Math.min(this.config.harmonicTolerance, 0.012);
+    const allowed = Math.min(target * tolerance, Math.max(binSize * 0.5, 1));
+    return Math.abs(frequency - target) <= allowed;
   }
 
   /**
-   * Harmonic Product Spectrum analysis
+   * Score harmonic series in Hz. Rounding the base to an FFT bin before
+   * multiplying it used to accumulate up to half a bin of error per harmonic.
+   * Each harmonic may contribute only once, even in a dense spectrum.
    */
   harmonicProductSpectrum(peaks, binSize) {
-    if (peaks.length === 0) return { frequency: 0, confidence: 0 };
-    
-    const maxBin = Math.ceil(this.config.maxFrequency / binSize);
-    const spectrum = new Float32Array(maxBin + 2).fill(0);
-    const peakFreqAtBin = new Float32Array(maxBin + 2).fill(0);
-    
+    if (peaks.length < 2) return { frequency: 0, confidence: 0 };
+
+    // Score relative levels, independent of the display's gain and floor.
+    // Peaks more than 40 dB down have negligible pitch evidence.
+    const weights = peaks.map(peak =>
+      Number.isFinite(peak.db) && Number.isFinite(peaks[0].db)
+        ? clamp(1 + (peak.db - peaks[0].db) / 40, 0, 1)
+        : peak.amplitude / peaks[0].amplitude
+    );
+    let bestScore = 1;
+    let frequency = 0;
+    const matches = new Float64Array(this.config.maxHarmonicSearch + 1);
     for (const peak of peaks) {
-      const bin = Math.round(peak.frequency / binSize);
-      if (bin < maxBin && peak.amplitude > spectrum[bin]) {
-        spectrum[bin] = peak.amplitude;
-        peakFreqAtBin[bin] = peak.frequency;
-      }
-    }
-    
-    // Strongest peak energy within ±1 bin (peaks are rounded to bins)
-    const near = (bin) => {
-      let best = 0;
-      for (let b = bin - 1; b <= bin + 1; b++) {
-        if (b >= 0 && b < spectrum.length && spectrum[b] > best) best = spectrum[b];
-      }
-      return best;
-    };
-    
-    // Only score candidates that are real peaks with at least one real harmonic.
-    // A sparse peak spectrum otherwise ties at every integer divisor of a lone
-    // peak's bin, and the lowest (a phantom subharmonic) won with confidence 1.
-    const numHarmonics = 5;
-    const minBin = Math.ceil(this.config.minFrequency / binSize);
-    let bestScore = 0;
-    let bestBin = 0;
-    let bestHits = 0;
-    
-    for (let i = minBin; i < maxBin; i++) {
-      if (spectrum[i] === 0) continue;
-      let hits = 1;
-      let score = spectrum[i];
-      for (let h = 2; h <= numHarmonics; h++) {
-        const a = near(i * h);
-        if (a > 0) {
-          hits++;
-          score += a;
+      for (let divisor = 1; divisor <= 2; divisor++) {
+        const base = peak.frequency / divisor;
+        if (base < this.config.minFrequency || base > this.config.maxFrequency) continue;
+        matches.fill(0);
+        let hits = 0;
+        for (let i = 0; i < peaks.length; i++) {
+          if (!weights[i]) continue;
+          const other = peaks[i];
+          const order = Math.round(other.frequency / base);
+          if (order < 1 || order >= matches.length) continue;
+          if (!this._matchesHarmonic(other.frequency, order * base, binSize)) continue;
+          if (!matches[order]) hits++;
+          matches[order] = Math.max(matches[order], weights[i]);
+        }
+
+        // Without a measured fundamental, require both the second and third
+        // partials. An isolated high note cannot justify a lower octave.
+        if (hits < 2) continue;
+        if (divisor === 2 && (matches[1] || !matches[2] || !matches[3])) continue;
+        let score = 0;
+        for (let order = 1; order < matches.length; order++) {
+          score += matches[order] / Math.sqrt(order);
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          frequency = base;
         }
       }
-      if (hits < 2) continue;
-      score *= hits;
-      if (score > bestScore) {
-        bestScore = score;
-        bestBin = i;
-        bestHits = hits;
-      }
     }
-    
-    if (bestBin === 0) return { frequency: 0, confidence: 0 };
-    
-    const frequency = peakFreqAtBin[bestBin] || bestBin * binSize;
-    const confidence = bestHits / numHarmonics;
-    
-    return { frequency, confidence };
+    return { frequency, confidence: frequency ? 1 - 1 / bestScore : 0 };
   }
 
-  /**
-   * Estimate fundamental from peaks using harmonic relationships
-   */
-  estimateFundamentalFromPeaks(peaks) {
-    if (!peaks || peaks.length === 0) return { frequency: 0, confidence: 0 };
-    
-    const candidates = [];
-    const numPeaks = Math.min(peaks.length, 6);
-    
-    for (let i = 0; i < numPeaks; i++) {
-      const f = peaks[i].frequency;
-      candidates.push(f);
-      if (f / 2 >= this.config.minFrequency) candidates.push(f / 2);
-      if (f / 3 >= this.config.minFrequency) candidates.push(f / 3);
-      if (f / 4 >= this.config.minFrequency) candidates.push(f / 4);
-    }
-    
-    const tolerance = this.config.harmonicTolerance || 0.03;
-    let bestF = 0;
-    let bestScore = -1;
-    
-    for (const f0 of candidates) {
-      if (f0 < this.config.minFrequency || f0 > this.config.maxFrequency) continue;
-      
-      let score = 0;
-      let harmonicsFound = 0;
-      
-      for (const peak of peaks) {
-        const ratio = peak.frequency / f0;
-        const k = Math.round(ratio);
-        if (k < 1 || k > 12) continue;
-        
-        const err = Math.abs(ratio - k) / k;
-        if (err < tolerance) {
-          score += peak.amplitude * (1 / Math.sqrt(k));
-          harmonicsFound++;
-        }
-      }
-      
-      if (harmonicsFound >= 2) {
-        score *= (1 + harmonicsFound * 0.1);
-      }
-      
-      score *= (1 + (this.config.fundamentalBias || 1.3) * (1 - f0 / this.config.maxFrequency));
-      
-      if (score > bestScore) {
-        bestScore = score;
-        bestF = f0;
+  estimateFundamentalFromPeaks(peaks, peakPower = 0) {
+    if (!peaks?.length) return { frequency: 0, confidence: 0 };
+    const binSize = this._binSize();
+    const series = this.harmonicProductSpectrum(peaks, binSize);
+    const strongest = peaks[0];
+    let base = series.frequency || strongest.frequency;
+    // Two successive notes a fifth or octave apart can both fall inside
+    // one FFT window. Only infer a lower base if its partials overlap.
+    if (series.frequency && strongest.frequency > base * 1.5) {
+      const observed = peaks.some(p => this._matchesHarmonic(p.frequency, base, binSize));
+      const order = Math.round(strongest.frequency / base);
+      if (!this._partialsOverlap(base, observed ? 1 : 2, observed ? order : 3)) {
+        base = strongest.frequency;
       }
     }
-    
-    const confidence = peaks.length > 0 ? Math.min(1, bestScore / (peaks.length * 0.5)) : 0;
-    
-    return { frequency: bestF, confidence };
+
+    // Measure the fraction of peak power explained by one note. Count a
+    // rich harmonic stack as one source, not a series of competing pitches.
+    let total = 0, matched = 0;
+    for (const peak of peaks) {
+      const power = Number.isFinite(peak.db) && Number.isFinite(strongest.db)
+        ? 10 ** ((peak.db - strongest.db) / 10)
+        : (peak.amplitude / strongest.amplitude) ** 2;
+      total += power;
+      const order = Math.round(peak.frequency / base);
+      if (order >= 1 && order <= this.config.maxHarmonicSearch &&
+          this._matchesHarmonic(peak.frequency, order * base, binSize)) matched += power;
+    }
+
+    // Include quiet local peaks below the gate. Otherwise a single noise
+    // spike just above threshold could appear to explain the entire signal.
+    if (peakPower > 0) total = Math.max(total, peakPower / 10 ** (strongest.db / 10));
+
+    // A broad wash of similarly strong peaks can still drive the artwork,
+    // but isolated chance alignments should not appear on the tuner.
+    if (matched / total >= 0.5) return { frequency: base, confidence: matched / total };
+    if (1 / total >= 0.2) return { frequency: strongest.frequency, confidence: 1 / total };
+    return { frequency: 0, confidence: 0 };
+  }
+
+  _partialsOverlap(base, lower, upper) {
+    const samples = this.timeData;
+    if (!samples?.length || !this.audioContext?.sampleRate) return true;
+    // Goertzel power at the two partials in each half.
+    // Comparing ratios permits a shared attack or decay. A tenfold swing
+    // in the amplitude ratio is evidence of different notes.
+    const half = samples.length >> 1;
+    const power = (order, start) => {
+      const coefficient = 2 * Math.cos(2 * Math.PI * order * base / this.audioContext.sampleRate);
+      let a = 0, b = 0;
+      for (let i = start; i < start + half; i++) {
+        const next = samples[i] + coefficient * a - b;
+        b = a;
+        a = next;
+      }
+      return Math.max(0, a * a + b * b - coefficient * a * b);
+    };
+    const ascending = power(lower, 0) * power(upper, half);
+    const descending = power(upper, 0) * power(lower, half);
+    return Math.min(ascending, descending) >= Math.max(ascending, descending) * 0.01;
   }
 
   /**
@@ -630,15 +611,13 @@ export class AudioAnalyzer {
    */
   buildHarmonicProfile(fundamental, peaks) {
     const profile = [];
-    const tolerance = 0.04;
-    
+    const binSize = this._binSize();
     for (let h = 1; h <= 12; h++) {
       const targetFreq = fundamental * h;
       let found = null;
       
       for (const peak of peaks) {
-        const ratio = peak.frequency / targetFreq;
-        if (Math.abs(ratio - 1) < tolerance) {
+        if (this._matchesHarmonic(peak.frequency, targetFreq, binSize)) {
           found = peak;
           break;
         }
@@ -646,7 +625,7 @@ export class AudioAnalyzer {
       
       profile.push({
         harmonic: h,
-        frequency: targetFreq,
+        frequency: found ? found.frequency : targetFreq,
         present: found !== null,
         amplitude: found ? found.amplitude : 0
       });
@@ -659,190 +638,131 @@ export class AudioAnalyzer {
    * Autocorrelation-based pitch estimation
    * More accurate than FFT for low frequencies where bin resolution is poor
    */
-  autocorrelationPitch() {
-    if (!this.timeData || this.timeData.length === 0) {
-      return { frequency: 0, confidence: 0 };
-    }
-    
-    // Decimate 4x (box filter): this path only targets < 500 Hz, and the full-rate
-    // correlation cost ~5-10M multiply-adds per frame.
-    const D = 4;
-    const sampleRate = this.audioContext.sampleRate / D;
+  autocorrelationPitch(estimate = 0) {
     const src = this.timeData;
-    const n = Math.floor(src.length / D);
-    if (!this._acBuf || this._acBuf.length !== n) {
-      this._acBuf = new Float32Array(n);
-    }
+    // A file can start or finish mid-quantum. Digital zero padding outside
+    // the recorded signal biases the correlation of the final low note.
+    let first = 0, end = src?.length || 0;
+    while (first < end && src[first] === 0) first++;
+    while (end > first && src[end - 1] === 0) end--;
+    const n = Math.floor((end - first) / 4);
+    if (n < 4) return { frequency: 0, confidence: 0 };
+    const sampleRate = this.audioContext.sampleRate / 4;
+    if (!this._acBuf || this._acBuf.length < n) this._acBuf = new Float32Array(n);
     const buf = this._acBuf;
-    let energy = 0;
+    let sum = 0;
     for (let i = 0; i < n; i++) {
-      const j = i * D;
-      const v = (src[j] + src[j + 1] + src[j + 2] + src[j + 3]) / D;
-      buf[i] = v;
-      energy += v * v;
+      const j = first + i * 4;
+      buf[i] = (src[j] + src[j + 1] + src[j + 2] + src[j + 3]) / 4;
+      sum += buf[i];
     }
-    
-    if (energy < 1e-10) return { frequency: 0, confidence: 0 };
-    const meanEnergy = energy / n;
-    
-    const minLag = Math.max(2, Math.floor(sampleRate / Math.min(this.config.maxFrequency, 500)));
-    const maxLag = Math.min(Math.ceil(sampleRate / this.config.minFrequency), Math.floor(n / 2));
-    
-    // Unbiased normalised autocorrelation (per-lag overlap), so long lags
-    // (low drones) are not penalised against short ones.
-    const r = (lag) => {
-      let corr = 0;
+    const mean = sum / n;
+    for (let i = 0; i < n; i++) buf[i] -= mean;
+
+    // Normalise using the energy of the two overlapping windows at each
+    // lag. Whole-buffer energy biased low tones according to their phase.
+    const correlation = lag => {
+      let dot = 0, energy = 0;
       for (let i = 0; i < n - lag; i++) {
-        corr += buf[i] * buf[i + lag];
+        const a = buf[i], b = buf[i + lag];
+        dot += a * b;
+        energy += a * a + b * b;
       }
-      return corr / (n - lag) / meanEnergy;
+      return energy > 1e-10 ? 2 * dot / energy : 0;
     };
-    
-    // Skip the zero-lag lobe: start searching only after the correlation first
-    // goes negative, otherwise its falling edge wins for low tones.
-    const corrs = new Float32Array(maxLag + 2);
-    let start = 0;
-    for (let lag = 1; lag <= maxLag; lag++) {
-      corrs[lag] = r(lag);
-      if (!start && corrs[lag] < 0) start = lag;
-    }
-    if (!start) return { frequency: 0, confidence: 0 };
-    start = Math.max(start, minLag);
-    
-    let bestLag = 0;
-    let bestCorr = 0;
-    for (let lag = start; lag <= maxLag; lag++) {
-      if (corrs[lag] > bestCorr) {
-        bestCorr = corrs[lag];
-        bestLag = lag;
+
+    // The spectral estimate narrows the search to a few lags per frame.
+    // With no estimate, keep the full low-frequency search available.
+    const low = estimate ? estimate * 0.98 : this.config.minFrequency;
+    const high = estimate ? estimate * 1.02 : Math.min(this.config.maxFrequency, 500);
+    const minLag = Math.max(2, Math.floor(sampleRate / high));
+    const maxLag = Math.min(Math.ceil(sampleRate / low), Math.floor(n / 2));
+    let bestLag = 0, bestCorr = 0;
+    let prev = correlation(minLag - 1), current = correlation(minLag);
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      const next = correlation(lag + 1);
+      if (current > prev && current >= next && current > 0.3 && current > bestCorr * 1.01) {
+        const shift = 0.5 * (prev - next) / (prev - 2 * current + next);
+        bestLag = lag + shift;
+        bestCorr = current;
       }
+      prev = current;
+      current = next;
     }
-    
-    if (bestLag === 0 || bestCorr < 0.3) {
-      return { frequency: 0, confidence: 0 };
-    }
-    
-    // Prefer the first local maximum close to the global one (avoids octave-down picks)
-    for (let lag = start + 1; lag < bestLag; lag++) {
-      if (corrs[lag] >= 0.9 * bestCorr && corrs[lag] >= corrs[lag - 1] && corrs[lag] >= corrs[lag + 1]) {
-        bestLag = lag;
-        bestCorr = corrs[lag];
-        break;
-      }
-    }
-    
-    // Parabolic interpolation around the peak for sub-sample accuracy
-    let lagEst = bestLag;
-    if (bestLag > start && bestLag < maxLag) {
-      const corrPrev = corrs[bestLag - 1];
-      const corrNext = corrs[bestLag + 1];
-      const shift = 0.5 * (corrPrev - corrNext) / (corrPrev - 2 * bestCorr + corrNext);
-      if (isFinite(shift) && Math.abs(shift) < 1) {
-        lagEst += shift;
-      }
-    }
-    
-    const frequency = sampleRate / lagEst;
-    const confidence = clamp(bestCorr, 0, 1);
-    
-    return { frequency, confidence };
+    return { frequency: bestLag ? sampleRate / bestLag : 0, confidence: bestCorr };
   }
 
   /**
    * Track fundamental frequency over time for stability
    */
   updateFundamentalTracking(newFundamental, confidence) {
-    if (newFundamental === 0 || confidence < 0.2) {
-      this.fundamentalConfidence *= 0.9;
-      if (this.fundamentalConfidence < 0.1) {
-        this.lastFundamental = 0;
-      }
+    if (!newFundamental || confidence < 0.2) {
+      this.lastFundamental = 0;
+      this.fundamentalConfidence = 0;
       return;
     }
-    
-    if (this.lastFundamental > 0) {
-      const ratio = newFundamental / this.lastFundamental;
-      const nearestHarmonic = Math.round(ratio);
-      const harmonicError = Math.abs(ratio - nearestHarmonic);
-      
-      if (harmonicError < 0.05 && nearestHarmonic >= 2) {
-        if (confidence < this.fundamentalConfidence * 1.5) {
-          // Hold the current pitch, but let confidence decay so a genuinely new
-          // (higher) note can take over instead of being locked out forever.
-          this.fundamentalConfidence *= 0.9;
-          return;
-        }
-      }
-    }
-    
-    const smoothingFactor = 0.3 + confidence * 0.4;
-    
-    if (this.lastFundamental === 0) {
+
+    // Only smooth pitch jitter within five cents. Larger changes
+    // otherwise generate intervening notes that were never played.
+    if (!this.lastFundamental || Math.abs(Math.log2(newFundamental / this.lastFundamental)) >= 1 / 240) {
       this.lastFundamental = newFundamental;
+      this.fundamentalConfidence = confidence;
     } else {
-      this.lastFundamental = this.lastFundamental * (1 - smoothingFactor) + newFundamental * smoothingFactor;
+      this.lastFundamental += (newFundamental - this.lastFundamental) * (0.3 + confidence * 0.4);
+      this.fundamentalConfidence += (confidence - this.fundamentalConfidence) * 0.3;
     }
-    
-    this.fundamentalConfidence = this.fundamentalConfidence * 0.7 + confidence * 0.3;
   }
-  
+
   /**
    * Find frequency peaks in the spectrum
    */
-  findPeaks(binSize) {
+  findPeaks(binSize, band = null) {
     const peaks = [];
     const minBin = Math.max(2, Math.floor(this.config.minFrequency / binSize));
     const maxBin = Math.min(
       Math.ceil(this.config.maxFrequency / binSize),
       this.frequencyData.length - 3
     );
-    
+
     for (let i = minBin; i <= maxBin; i++) {
-      const amplitude = this.frequencyData[i];
-      
-      // Skip if below noise floor
-      if (amplitude < this.config.noiseFloor) continue;
-      
-      // Check if local maximum (compare with neighbors)
-      const isLocalMax = (
-        amplitude > this.frequencyData[i - 1] &&
-        amplitude > this.frequencyData[i + 1] &&
-        amplitude > this.frequencyData[i - 2] &&
-        amplitude > this.frequencyData[i + 2]
-      );
-      
-      if (isLocalMax) {
-        // Quadratic interpolation for more accurate peak frequency
-        const alpha = this.frequencyData[i - 1];
-        const beta = amplitude;
-        const gamma = this.frequencyData[i + 1];
-        const denom = alpha - 2 * beta + gamma;
-        const p = Math.abs(denom) > 1e-10 ? 0.5 * (alpha - gamma) / denom : 0;
-        
-        const interpolatedBin = i + (isFinite(p) ? p : 0);
-        const interpolatedFrequency = interpolatedBin * binSize;
-        if (interpolatedFrequency < this.config.minFrequency ||
-            interpolatedFrequency > this.config.maxFrequency) continue;
-        
-        // Normalize amplitude to 0-1 range
-        const normalizedAmplitude = normalizeDb(
-          amplitude,
-          this.config.noiseFloor,
-          this.config.maxDecibels
-        );
-        
-        peaks.push({
-          frequency: interpolatedFrequency,
-          amplitude: normalizedAmplitude,
-          db: amplitude,
-          bin: i
-        });
+      const left = this.frequencyData[i - 1];
+      const center = this.frequencyData[i];
+      const right = this.frequencyData[i + 1];
+      // Count a tone exactly halfway between bins once, at the left bin.
+      if (!Number.isFinite(center) || center <= left || center < right ||
+          center <= this.frequencyData[i - 2] || center <= this.frequencyData[i + 2]) continue;
+
+      const denominator = left - 2 * center + right;
+      const offset = Number.isFinite(denominator) && denominator < 0
+        ? 0.5 * (left - right) / denominator : 0;
+      // A quadratic fit in dB slightly overestimates the fractional bin of
+      // Blackman-windowed tones. Fit the residual between 0 and half a bin,
+      // preserving both exact positions.
+      const squared = offset * offset;
+      const corrected = offset * (1 - (0.25 - squared) * (0.133 + 0.06 * squared));
+      const estimated = (i + corrected) * binSize;
+      // Allow only the residual edge uncertainty, not a whole out-of-band bin.
+      const edge = 0.002 * binSize;
+      if (estimated < this.config.minFrequency - edge ||
+          estimated > this.config.maxFrequency + edge) continue;
+      const frequency = clamp(Math.round(estimated * 100) / 100, this.config.minFrequency, this.config.maxFrequency);
+      const db = offset ? center - 0.25 * (left - right) * offset : center;
+      if (band) {
+        band.peakDb = Math.max(band.peakDb, db);
+        band.peakPower += 10 ** (db / 10);
       }
+      if (db <= this.config.noiseFloor) continue;
+
+      peaks.push({
+        frequency,
+        amplitude: normalizeDb(db, this.config.noiseFloor, this.config.maxDecibels),
+        db,
+        bin: i
+      });
     }
-    
-    // Sort by amplitude (strongest first)
-    peaks.sort((a, b) => b.amplitude - a.amplitude);
-    
+
+    // Display amplitudes clip at 1. Retain the true order for loud signals.
+    peaks.sort((a, b) => b.db - a.db);
     // Return top peaks (24 for better HPS and harmonic analysis)
     return peaks.slice(0, 24);
   }
@@ -864,9 +784,9 @@ export class AudioAnalyzer {
   getFrequencyRange(minFreq, maxFreq) {
     if (!this.isInitialized) return [];
     
-    const binSize = this.audioContext.sampleRate / this.analyser.fftSize;
-    const minBin = Math.floor(minFreq / binSize);
-    const maxBin = Math.ceil(maxFreq / binSize);
+    const binSize = this._binSize();
+    const minBin = Math.max(0, Math.ceil(minFreq / binSize));
+    const maxBin = Math.floor(maxFreq / binSize);
     
     const data = [];
     for (let i = minBin; i <= maxBin && i < this.frequencyData.length; i++) {
@@ -889,19 +809,20 @@ export class AudioAnalyzer {
    */
   async destroy() {
     this._initializationId++;
+    this._cancelStartupResume?.();
     this.isActive = false;
     this.isInitialized = false;
     
     if (this.source) {
-      try { this.source.disconnect(); } catch (_) {}
+      try { this.source.disconnect(); } catch (_) { /* Already disconnected. */ }
     }
     
     if (this.gainNode) {
-      try { this.gainNode.disconnect(); } catch (_) {}
+      try { this.gainNode.disconnect(); } catch (_) { /* Already disconnected. */ }
     }
     
     if (this.outputGainNode) {
-      try { this.outputGainNode.disconnect(); } catch (_) {}
+      try { this.outputGainNode.disconnect(); } catch (_) { /* Already disconnected. */ }
       this.outputGainNode = null;
     }
 
@@ -923,7 +844,7 @@ export class AudioAnalyzer {
     }
     
     if (this.audioContext) {
-      try { await this.audioContext.close(); } catch (_) {} // Await close (#14)
+      try { await this.audioContext.close(); } catch (_) { /* Already closed. */ }
     }
     
     this.audioContext = null;

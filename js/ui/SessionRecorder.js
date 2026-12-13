@@ -30,6 +30,7 @@ export class SessionRecorder {
     }
     this.frequencyHistory = [];
     this.lastSampleTime = -this.sampleInterval;
+    this.lastFrameElapsed = 0;
     this.pausedMs = 0;
     this.pausedAt = null;
     this.stopTime = null;
@@ -78,11 +79,15 @@ export class SessionRecorder {
     if (!this.isRecording || this.isPaused) return;
 
     const now = this.getActiveElapsed();
+    // Physics uses a capped delta, but region activity must account for the
+    // full active time on slower displays. Explicit deltas support replays.
+    const frameMs = deltaTime ?? Math.max(0, now - this.lastFrameElapsed);
+    this.lastFrameElapsed = now;
 
     // Accumulate activation time
     for (const [name, intensity] of Object.entries(intensities)) {
       if (intensity > 0.15) {
-        this.activationTime[name] += deltaTime;
+        this.activationTime[name] += frameMs;
       }
       if (intensity > this.peakIntensity[name]) {
         this.peakIntensity[name] = intensity;
@@ -115,13 +120,15 @@ export class SessionRecorder {
     // Calculate percentages
     const summary = {};
     for (const name of regionNames) {
+      // The first animation delta can straddle the start of the recording.
+      const activeMs = Math.min(this.activationTime[name], totalTime);
       summary[name] = {
         label: this.regions[name].label,
         color: this.regions[name].colorHex,
         glowColor: this.regions[name].glowHex,
-        activationMs: this.activationTime[name],
+        activationMs: activeMs,
         activationPercent: totalTime > 0
-          ? Math.round((this.activationTime[name] / totalTime) * 100)
+          ? Math.round((activeMs / totalTime) * 100)
           : 0,
         peakIntensity: Math.round(this.peakIntensity[name] * 100)
       };

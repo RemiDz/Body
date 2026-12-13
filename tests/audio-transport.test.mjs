@@ -58,6 +58,9 @@ test('the player follows metadata, pause and ended states and displays filenames
   player.destroy();
   audio.paused = false; audio.dispatchEvent(new Event('play'));
   assert.equal(e.filePlayer.hidden, true);
+  assert.equal(e.fileName.textContent, '');
+  assert.equal(e.fileName.title, '');
+  assert.equal(e.filePlaybackStatus.textContent, '');
 });
 
 test('scrubbing previews a position without jumping until the change is committed', t => {

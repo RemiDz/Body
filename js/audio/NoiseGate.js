@@ -3,21 +3,21 @@
  * Filters ambient noise and provides signal detection
  */
 
-import { MovingAverage, PeakDetector, clamp } from '../utils/math.js';
+import { MovingAverage, PeakDetector, clamp, dbToLinear, linearToDb } from '../utils/math.js';
 
 export class NoiseGate {
   constructor(options = {}) {
-    this.threshold = options.threshold || -55; // dB
-    this.hysteresis = options.hysteresis || 5; // dB — wider to prevent chatter in reverberant rooms
-    this.attackTime = options.attackTime || 10; // ms
-    this.releaseTime = options.releaseTime || 100; // ms
-    this.holdTime = options.holdTime || 50; // ms
+    this.threshold = options.threshold ?? -55; // dB
+    this.hysteresis = options.hysteresis ?? 5; // dB
+    this.attackTime = options.attackTime ?? 10; // ms
+    this.releaseTime = options.releaseTime ?? 100; // ms
+    this.holdTime = options.holdTime ?? 50; // ms
     
     // State
     this.isOpen = false;
     this.gateOpenedTime = 0;        // When the gate first opened (for hold time)
-    this.lastAboveThresholdTime = 0; // Last time signal was above close threshold
-    this.lastCloseTime = 0;
+    this.attackStartedAt = null;
+    this.releaseStartedAt = null;
     
     // Smoothing
     this.levelSmoother = new MovingAverage(5);
@@ -44,10 +44,16 @@ export class NoiseGate {
    */
   process(levelDb) {
     const now = performance.now();
-    const smoothedLevel = this.levelSmoother.add(levelDb);
+    // Digital silence is -Infinity in a floating-point spectrum. Keep the
+    // moving average finite so it can recover when a note arrives.
+    if (!Number.isFinite(levelDb)) levelDb = -120;
+    // Average power. An arithmetic average of decibels lets silent history
+    // swallow the start of a note, especially after digital silence.
+    const power = this.levelSmoother.add(10 ** (levelDb / 10));
+    const smoothedLevel = 10 * Math.log10(Math.max(1e-12, power));
     
-    // Update peak detection
-    this.peakDetector.update(smoothedLevel);
+    // The peak detector uses multiplicative decay on positive amplitudes.
+    this.peakDetector.update(dbToLinear(smoothedLevel));
     
     // Collect noise floor samples when signal is quiet
     if (smoothedLevel < this.threshold - 10) {
@@ -68,35 +74,24 @@ export class NoiseGate {
     const closeThreshold = this.threshold - this.hysteresis;
     
     if (!this.isOpen) {
-      // Check if we should open the gate
       if (smoothedLevel > openThreshold) {
-        const timeSinceClose = now - this.lastCloseTime;
-        
-        // Apply attack time
-        if (timeSinceClose >= this.attackTime) {
+        this.attackStartedAt ??= now;
+        if (now - this.attackStartedAt >= this.attackTime) {
           this.isOpen = true;
           this.gateOpenedTime = now;
-          this.lastAboveThresholdTime = now;
-        }
-      }
-    } else {
-      // Check if we should close the gate
-      if (smoothedLevel < closeThreshold) {
-        const timeSinceOpen = now - this.gateOpenedTime;
-        
-        // Apply hold time before checking release (prevents closing during brief dips)
-        if (timeSinceOpen >= this.holdTime) {
-          // Apply release time (measured from when signal last dropped below threshold)
-          const timeBelowThreshold = now - this.lastAboveThresholdTime;
-          if (timeBelowThreshold >= this.releaseTime) {
-            this.isOpen = false;
-            this.lastCloseTime = now;
-          }
+          this.attackStartedAt = null;
         }
       } else {
-        // Signal is above close threshold — track for release timing
-        this.lastAboveThresholdTime = now;
+        this.attackStartedAt = null;
       }
+    } else if (smoothedLevel < closeThreshold) {
+      this.releaseStartedAt ??= now;
+      if (now - this.gateOpenedTime >= this.holdTime && now - this.releaseStartedAt >= this.releaseTime) {
+        this.isOpen = false;
+        this.releaseStartedAt = null;
+      }
+    } else {
+      this.releaseStartedAt = null;
     }
     
     // Calculate output level
@@ -113,7 +108,7 @@ export class NoiseGate {
       smoothedLevel,
       outputLevel,
       noiseFloor: this.noiseFloorEstimate,
-      peak: this.peakDetector.peak
+      peak: Math.max(-120, linearToDb(this.peakDetector.peak))
     };
   }
   
@@ -142,11 +137,8 @@ export class NoiseGate {
    * Records ambient noise level for a period to set appropriate threshold
    */
   startCalibration() {
-    // Resolve any existing pending calibration Promise before starting a new one (#5)
-    if (this.calibrationResolve) {
-      this.calibrationResolve({ noiseFloor: this.noiseFloorEstimate, threshold: this.threshold, cancelled: true });
-      this.calibrationResolve = null;
-    }
+    // Cancel both the pending Promise and its timeout before restarting.
+    this.cancelCalibration();
     
     this.isCalibrating = true;
     this.calibrationSamples = [];
@@ -273,8 +265,8 @@ export class NoiseGate {
     
     this.isOpen = false;
     this.gateOpenedTime = 0;
-    this.lastAboveThresholdTime = 0;
-    this.lastCloseTime = 0;
+    this.attackStartedAt = null;
+    this.releaseStartedAt = null;
     this.levelSmoother.reset();
     this.peakDetector.reset();
   }

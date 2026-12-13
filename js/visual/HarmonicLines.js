@@ -15,10 +15,10 @@ export class HarmonicLines {
     this.regions = FREQUENCY_REGIONS;
     this.regionOrder = ['root', 'sacral', 'solar', 'heart', 'throat', 'thirdEye', 'crown'];
     this.regionYCache = {};
+    this.lines = new Map();
     this.svg = null;
     this.defs = null;
     this.pathsGroup = null;
-    this._resizeHandler = null;
     
     this.container = document.querySelector(containerSelector);
     if (!this.container) {
@@ -36,10 +36,6 @@ export class HarmonicLines {
     // Container for paths
     this.pathsGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     this.svg.appendChild(this.pathsGroup);
-
-    // Invalidate position cache on resize
-    this._resizeHandler = () => this.clearCache();
-    window.addEventListener('resize', this._resizeHandler);
   }
   
   /**
@@ -65,34 +61,27 @@ export class HarmonicLines {
    * @param {Object} harmonicContributions - Harmonic contribution values per region
    * @param {Object} intensities - Intensity values per region
    * @param {Object} glowStates - Glow state data from GlowEngine
+   * @param {string} [detectedRegion] - Region containing the measured fundamental
    */
-  update(harmonicContributions, intensities, glowStates) {
-    if (!this.container || !this.pathsGroup) return; // Guard if constructor failed
-    // Clear previous lines
-    this.clear();
-    
-    // Find fundamental region (lowest region with intensity > 0.2)
-    const fundamentalRegion = this.findFundamental(intensities);
-    
-    if (!fundamentalRegion) {
-      return; // No valid fundamental, skip drawing
-    }
-    
-    const fundamentalIndex = this.regionOrder.indexOf(fundamentalRegion);
-    
-    // Draw lines to higher regions with harmonic contributions > 0.1
-    for (let i = fundamentalIndex + 1; i < this.regionOrder.length; i++) {
-      const targetRegion = this.regionOrder[i];
-      const contribution = harmonicContributions[targetRegion] || 0;
-      
-      if (contribution > 0.1) {
-        this.drawLinePair(
-          fundamentalRegion,
-          targetRegion,
-          contribution,
-          glowStates
-        );
+  update(harmonicContributions, intensities, glowStates, detectedRegion) {
+    if (!this.container || !this.pathsGroup) return;
+    // A previous bass note may still be fading. The current measured pitch
+    // provides the correct anchor even while that lower region is brighter.
+    const source = detectedRegion ?? this.findFundamental(intensities);
+    if (!source) return this.clear();
+    const fundamentalIndex = this.regionOrder.indexOf(source);
+    for (const [target, pair] of this.lines) {
+      if (pair.source !== source || !(harmonicContributions[target] > .1)) {
+        pair.right.remove();
+        pair.left.remove();
+        pair.gradient.remove();
+        this.lines.delete(target);
       }
+    }
+    for (let i = fundamentalIndex + 1; i < this.regionOrder.length; i++) {
+      const target = this.regionOrder[i];
+      const contribution = harmonicContributions[target];
+      if (contribution > .1) this.drawLinePair(source, target, contribution, glowStates);
     }
   }
   
@@ -126,33 +115,31 @@ export class HarmonicLines {
       return; // Can't draw if positions not available
     }
     
-    const centerX = this.container.offsetWidth / 2;
-    const sourceX = this.regionXCache?.[sourceRegion] ?? centerX;
-    const targetX = this.regionXCache?.[targetRegion] ?? centerX;
+    const x = this.regionXCache;
+    const sourceX = x?.[sourceRegion] ?? this.container.offsetWidth / 2;
+    const targetX = x?.[targetRegion] ?? this.container.offsetWidth / 2;
+    const midX = (sourceX + targetX) / 2;
     const midY = (sourceY + targetY) / 2;
-    
-    // Create gradient
-    const gradientId = this.createGradient(sourceRegion, targetRegion, glowStates);
-    
-    // Right side line (bows rightward)
-    const pathRight = this.createPath(
-      sourceX, sourceY,
-      targetX, targetY,
-      centerX + 25, midY,
-      contribution,
-      gradientId
-    );
-    this.pathsGroup.appendChild(pathRight);
-    
-    // Left side line (bows leftward)
-    const pathLeft = this.createPath(
-      sourceX, sourceY,
-      targetX, targetY,
-      centerX - 25, midY,
-      contribution,
-      gradientId
-    );
-    this.pathsGroup.appendChild(pathLeft);
+    const bow = Math.min(42, Math.max(12, Math.abs(targetY - sourceY) * .35));
+
+    let pair = this.lines.get(targetRegion);
+    if (!pair) {
+      const id = this.createGradient(sourceRegion, targetRegion, glowStates);
+      const path = offset => this.createPath(sourceX, sourceY, targetX, targetY,
+        midX + offset, midY, contribution, id);
+      pair = { source: sourceRegion, gradient: this.defs.querySelector('#' + id),
+        right: path(bow), left: path(-bow) };
+      this.pathsGroup.append(pair.right, pair.left);
+      this.lines.set(targetRegion, pair);
+    } else {
+      const update = (path, offset) => {
+        const d = `M ${sourceX} ${sourceY} Q ${midX + offset} ${midY} ${targetX} ${targetY}`;
+        if (path.getAttribute('d') !== d) path.setAttribute('d', d);
+        path.setAttribute('stroke-opacity', contribution * .7);
+      };
+      update(pair.right, bow);
+      update(pair.left, -bow);
+    }
   }
   
   /**
@@ -203,22 +190,22 @@ export class HarmonicLines {
     const gradient = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
     gradient.setAttribute('id', gradientId);
     gradient.setAttribute('x1', '0%');
-    gradient.setAttribute('y1', '0%');
+    gradient.setAttribute('y1', '100%');
     gradient.setAttribute('x2', '0%');
-    gradient.setAttribute('y2', '100%');
+    gradient.setAttribute('y2', '0%');
     
     // Get colors from glow states or fall back to config
-    const sourceColor = glowStates[sourceRegion]?.glowColor || this.regions[sourceRegion].glowHex;
-    const targetColor = glowStates[targetRegion]?.glowColor || this.regions[targetRegion].glowHex;
+    const sourceColor = glowStates?.[sourceRegion]?.glowColor || this.regions[sourceRegion].glowHex;
+    const targetColor = glowStates?.[targetRegion]?.glowColor || this.regions[targetRegion].glowHex;
     
     // Create gradient stops
     const stop1 = document.createElementNS('http://www.w3.org/2000/svg', 'stop');
     stop1.setAttribute('offset', '0%');
-    stop1.setAttribute('stop-color', sourceColor);
+    stop1.style.setProperty('stop-color', `var(--color-${sourceRegion.toLowerCase()}-glow, ${sourceColor})`);
     
     const stop2 = document.createElementNS('http://www.w3.org/2000/svg', 'stop');
     stop2.setAttribute('offset', '100%');
-    stop2.setAttribute('stop-color', targetColor);
+    stop2.style.setProperty('stop-color', `var(--color-${targetRegion.toLowerCase()}-glow, ${targetColor})`);
     
     gradient.appendChild(stop1);
     gradient.appendChild(stop2);
@@ -271,6 +258,7 @@ export class HarmonicLines {
    */
   clear() {
     if (!this.pathsGroup || !this.defs) return; // Guard if constructor failed
+    this.lines.clear();
     // Remove all paths
     while (this.pathsGroup.firstChild) {
       this.pathsGroup.removeChild(this.pathsGroup.firstChild);
@@ -293,10 +281,7 @@ export class HarmonicLines {
    * Destroy and clean up
    */
   destroy() {
-    if (this._resizeHandler) {
-      window.removeEventListener('resize', this._resizeHandler);
-      this._resizeHandler = null;
-    }
+    this.clear();
     if (this.svg && this.svg.parentNode) {
       this.svg.parentNode.removeChild(this.svg);
     }

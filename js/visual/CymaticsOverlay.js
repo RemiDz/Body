@@ -4,6 +4,7 @@
  * Uses polar coordinates for smooth, organic shapes
  */
 
+import { motionPreference, resizeCanvas, watchCanvas } from './Effects.js';
 import { FREQUENCY_REGIONS } from '../config.js';
 import { lerp, clamp } from '../utils/math.js';
 
@@ -83,31 +84,14 @@ export class CymaticsOverlay {
       opacity: 0.7;
     `;
     
-    container.style.position = 'relative';
     container.appendChild(this.canvas);
     
     this.ctx = this.canvas.getContext('2d');
-    this.resize();
-    
-    this._resizeHandler = () => this.resize();
-    window.addEventListener('resize', this._resizeHandler);
-    
+    this.unwatch = watchCanvas(this);
     return true;
   }
   
-  resize() {
-    if (!this.canvas) return;
-    
-    const rect = this.canvas.parentElement.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    
-    this.canvas.width = rect.width * dpr;
-    this.canvas.height = rect.height * dpr;
-    this.ctx.scale(dpr, dpr);
-    
-    this.width = rect.width;
-    this.height = rect.height;
-  }
+  resize() { resizeCanvas(this); }
   
   /**
    * Update cymatics based on audio data
@@ -119,16 +103,20 @@ export class CymaticsOverlay {
     this.targetFrequency = frequency || 0;
     this.targetAmplitude = amplitude || 0;
     
-    this.currentFrequency = lerp(this.currentFrequency, this.targetFrequency, 0.08);
-    this.currentAmplitude = lerp(this.currentAmplitude, this.targetAmplitude, 0.12);
+    const frames = Math.max(0, deltaTime) * .06;
+    this.currentFrequency = lerp(this.currentFrequency, this.targetFrequency, 1 - .92 ** frames);
+    this.currentAmplitude = lerp(this.currentAmplitude, this.targetAmplitude, 1 - .88 ** frames);
     
     // Animation phases
-    this.rotation += this.config.rotationSpeed * deltaTime;
-    this.morphPhase += this.config.morphSpeed * deltaTime;
-    this.breathPhase += this.config.breathSpeed * deltaTime;
+    if (!motionPreference?.matches) {
+      this.rotation += this.config.rotationSpeed * deltaTime;
+      this.morphPhase += this.config.morphSpeed * deltaTime;
+      this.breathPhase += this.config.breathSpeed * deltaTime;
+    }
     
     // Update region and color
     if (regionName && FREQUENCY_REGIONS[regionName]) {
+      const firstNote = this.currentRegion === null;
       this.currentRegion = regionName;
       this.currentColor = FREQUENCY_REGIONS[regionName].glowHex || '#00ff99';
       
@@ -136,8 +124,9 @@ export class CymaticsOverlay {
       if (this.config.positionMode === 'region') {
         const targetPos = this.regionPositions[regionName];
         if (targetPos) {
-          this.position.x = lerp(this.position.x, targetPos.x, 0.03);
-          this.position.y = lerp(this.position.y, targetPos.y, 0.03);
+          const follow = firstNote || motionPreference?.matches ? 1 : 1 - .90 ** frames;
+          this.position.x = lerp(this.position.x, targetPos.x, follow);
+          this.position.y = lerp(this.position.y, targetPos.y, follow);
         }
       }
     }
@@ -149,10 +138,10 @@ export class CymaticsOverlay {
   render() {
     if (!this.ctx || !this.enabled) return;
     
-    this.ctx.clearRect(0, 0, this.width, this.height);
-    
-    // Only render if there's sound
-    if (this.currentAmplitude < 0.08 || this.currentFrequency < 30) return;
+    const visible = this.currentAmplitude >= .08 && this.currentFrequency >= 30;
+    if (this.hasInk) this.ctx.clearRect(0, 0, this.width, this.height);
+    this.hasInk = visible;
+    if (!visible) return;
     
     // Calculate pattern parameters
     const params = this.getPatternParams(this.currentFrequency);
@@ -160,7 +149,7 @@ export class CymaticsOverlay {
     // Calculate size with breathing effect
     const breathScale = 1 + Math.sin(this.breathPhase) * 0.1 * this.currentAmplitude;
     const baseSize = lerp(this.config.baseSize, this.config.maxSize, this.currentAmplitude);
-    const size = baseSize * breathScale;
+    const size = Math.min(baseSize * breathScale, this.width * .42, this.height * .22);
     
     // Get center position
     const cx = this.position.x * this.width;
@@ -200,7 +189,7 @@ export class CymaticsOverlay {
    * Draw a beautiful mandala pattern
    */
   drawMandala(cx, cy, size, params) {
-    const { petals, layers, complexity, innerRadius, petalDepth, waviness, secondaryPetals } = params;
+    const { petals, layers, innerRadius, petalDepth, waviness, secondaryPetals } = params;
     
     this.ctx.save();
     this.ctx.translate(cx, cy);
@@ -230,21 +219,6 @@ export class CymaticsOverlay {
       this.ctx.globalAlpha = layerAlpha * 0.8;
       this.drawFlower(layerSize, layerPetals, innerRadius, petalDepth + waviness * 0.1, this.currentColor);
     }
-    
-    // Draw center circle
-    this.ctx.globalAlpha = alpha * 0.6;
-    this.ctx.fillStyle = this.currentColor;
-    this.ctx.beginPath();
-    this.ctx.arc(0, 0, size * innerRadius * 0.5, 0, Math.PI * 2);
-    this.ctx.fill();
-    
-    // Draw outer ring
-    this.ctx.globalAlpha = alpha * 0.3;
-    this.ctx.strokeStyle = this.currentColor;
-    this.ctx.lineWidth = 1;
-    this.ctx.beginPath();
-    this.ctx.arc(0, 0, size, 0, Math.PI * 2);
-    this.ctx.stroke();
     
     this.ctx.restore();
   }
@@ -312,6 +286,8 @@ export class CymaticsOverlay {
    * Clear immediately (on stop)
    */
   reset() {
+    this.currentRegion = null;
+    this.hasInk = false;
     this.currentAmplitude = 0;
     this.targetAmplitude = 0;
     this.currentFrequency = 0;
@@ -326,16 +302,11 @@ export class CymaticsOverlay {
    */
   setEnabled(enabled) {
     this.enabled = enabled;
-    if (!enabled && this.ctx) {
-      this.ctx.clearRect(0, 0, this.width, this.height);
-    }
+    if (!enabled) this.reset();
   }
   
   destroy() {
-    if (this._resizeHandler) {
-      window.removeEventListener('resize', this._resizeHandler);
-      this._resizeHandler = null;
-    }
+    this.unwatch?.();
     if (this.canvas && this.canvas.parentElement) {
       this.canvas.parentElement.removeChild(this.canvas);
     }

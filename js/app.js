@@ -3,7 +3,7 @@
  * Entry point that orchestrates all modules
  */
 
-import { AUDIO_CONFIG, VISUAL_CONFIG, UI_CONFIG, FREQUENCY_REGIONS } from './config.js';
+import { AUDIO_CONFIG, VISUAL_CONFIG, VISUAL_PRESETS, UI_CONFIG, FREQUENCY_REGIONS } from './config.js';
 import { AudioAnalyzer } from './audio/AudioAnalyzer.js';
 import { FrequencyMapper } from './audio/FrequencyMapper.js';
 import { NoiseGate } from './audio/NoiseGate.js';
@@ -28,6 +28,7 @@ import { FrequencyReference } from './ui/FrequencyReference.js';
 import { InstrumentGuide } from './ui/InstrumentGuide.js';
 import { AudioFileInput } from './ui/AudioFileInput.js';
 import { AudioTransport } from './ui/AudioTransport.js';
+import { createDemoTrack } from './ui/DemoTrack.js';
 import { syncThemeColors } from './utils/ThemeManager.js';
 
 export class ResonanceApp {
@@ -70,6 +71,8 @@ export class ResonanceApp {
     this._filePaused = false;
     this._fileListeners = [];
     this._fileResumePending = false;
+    this._micPaused = false;
+    this._resumeAttempt = null;
     this.isInitialized = false;
     this.lastFrameTime = 0;
     this.animationFrame = null;
@@ -91,7 +94,7 @@ export class ResonanceApp {
    * Initialize the application
    */
   async init() {
-    console.log('Resonance Body Map initializing...');
+    console.log('Sonolux initializing...');
     
     try {
       // Initialize UI modules first (they don't require async)
@@ -112,7 +115,7 @@ export class ResonanceApp {
       
     } catch (error) {
       console.error('Initialization error:', error);
-      this.controls?.onMicrophoneError(error);
+      this.controls?.onInitializationError(error);
     }
   }
   
@@ -153,8 +156,9 @@ export class ResonanceApp {
     
     // Instrument guide
     this.instrumentGuide = new InstrumentGuide();
-    const instrumentGuideBtn = document.getElementById('instrumentGuideBtn');
-    if (instrumentGuideBtn) {
+    for (const id of ['instrumentGuideBtn', 'guideBtn']) {
+      const instrumentGuideBtn = document.getElementById(id);
+      if (!instrumentGuideBtn) continue;
       const handler = () => this.instrumentGuide.toggle();
       instrumentGuideBtn.addEventListener('click', handler);
       this._uiListeners.push({ el: instrumentGuideBtn, event: 'click', handler });
@@ -169,10 +173,14 @@ export class ResonanceApp {
     this.filePlayer.onChange = () => this.audioFileInput.open();
     this.audioFileInput = new AudioFileInput();
     this.audioFileInput.onFileReady = (audioEl, fileName) => this.startFilePlayback(audioEl, fileName);
-    for (const id of ['audioFileBtn', 'openFileBtn']) {
+    for (const id of ['audioFileBtn', 'openFileBtn', 'welcomeFileBtn', 'errorFileBtn', 'demoBtn']) {
       const button = document.getElementById(id);
       if (!button) continue;
-      const handler = () => this.audioFileInput.open();
+      const handler = () => {
+        if (!this.isInitialized) return;
+        if (id === 'demoBtn') this.audioFileInput.playFile(createDemoTrack());
+        else this.audioFileInput.open();
+      };
       button.addEventListener('click', handler);
       this._uiListeners.push({ el: button, event: 'click', handler });
     }
@@ -185,8 +193,10 @@ export class ResonanceApp {
       this._uiListeners.push({ el: screenshotBtn, event: 'click', handler });
     }
     
-    // Show welcome if configured, otherwise hide it
-    if (this.config.showWelcome) {
+    // The installed Listen shortcut opens the listening controls. Only a
+    // deliberate tap on Begin Listening should request microphone access.
+    const action = new URLSearchParams(window.location.search).get('action');
+    if (this.config.showWelcome && action !== 'listen') {
       this.controls.showWelcome();
     } else {
       this.controls.hideWelcome();
@@ -252,6 +262,13 @@ export class ResonanceApp {
    */
   initCalibration() {
     this.calibration = new Calibration();
+    this.calibrateBtn = document.getElementById('calibrateBtn');
+    this.calibrationStatus = document.getElementById('calibrationStatus');
+    if (this.calibrateBtn) {
+      const handler = () => this.startCalibration();
+      this.calibrateBtn.addEventListener('click', handler);
+      this._uiListeners.push({ el: this.calibrateBtn, event: 'click', handler });
+    }
     
     // Load saved settings (falls back to platform defaults, e.g. iOS gain)
     this.calibration.loadSettings();
@@ -262,8 +279,10 @@ export class ResonanceApp {
     this.controls.updateSettingsUI(settings);
     
     // Handle calibration changes
-    this.calibration.onSettingsChange = (s) => {
-      this.applySettings(s);
+    this.calibration.onSettingsChange = (all, changed = all) => this.applySettings(changed);
+    this.calibration.onCalibrationComplete = () => {
+      this.controls.updateSettingsUI(this.calibration.getSettings());
+      this.calibration.saveSettings();
     };
     
     // Apply saved settings to the visual modules now, not only on first start
@@ -275,21 +294,24 @@ export class ResonanceApp {
    * Toggle session recording on/off
    */
   toggleRecording() {
-    if (!this.isRunning || (this._filePaused && !this.sessionRecorder?.isRecording)) return;
+    if (!this.isRunning || ((this._filePaused || this._micPaused) && !this.sessionRecorder?.isRecording)) return;
     
     if (this.sessionRecorder?.isRecording) {
-      // Stop recording and show summary
-      this.sessionRecorder.stop();
-      this.controls?.setRecordingState(false);
-      const summary = this.sessionRecorder.getSummary();
-      if (summary.totalDurationMs > 5000) {
-        this.sessionSummary?.show(summary);
-      }
+      this.finishRecording();
     } else {
       // Start recording
       this.sessionRecorder?.start();
       this.controls?.setRecordingState(true);
     }
+  }
+
+  finishRecording() {
+    if (!this.sessionRecorder?.isRecording) return;
+    this.sessionRecorder.stop();
+    this.controls?.setRecordingState(false);
+    // Even a single short instrument strike can be worth exporting.
+    const summary = this.sessionRecorder.getSummary();
+    if (summary.totalDurationMs > 0) this.sessionSummary?.show(summary);
   }
   
   /**
@@ -317,7 +339,6 @@ export class ResonanceApp {
           // Mic track was killed (e.g., iOS background) — stop gracefully
           console.warn('Audio stream ended, stopping visualization');
           this.stop();
-          this.controls?.setIdle();
           this.controls?.onMicrophoneError(
             new Error('Microphone was disconnected. Tap "Begin Listening" to restart.')
           );
@@ -352,6 +373,7 @@ export class ResonanceApp {
         // Re-cache positions in case layout changed since construction
         this.spectrumArc.clearCache();
       }
+      this.cacheRegionBounds();
       
       // Apply current settings
       this.applySettings(this.calibration?.getSettings() || {});
@@ -373,6 +395,8 @@ export class ResonanceApp {
       
       // Start session timer
       this.sessionTimer?.start();
+      this.updateCalibrationUI();
+      if (document.hidden) this.syncVisibility();
       
       this.animate();
       
@@ -381,7 +405,7 @@ export class ResonanceApp {
     } catch (error) {
       if (generation !== this._sessionGeneration) return;
       console.error('Start error:', error);
-      this._discardAnalyzer();
+      this.stop();
       this.controls?.onMicrophoneError(error);
     } finally {
       if (generation === this._sessionGeneration) this._starting = false;
@@ -389,19 +413,12 @@ export class ResonanceApp {
   }
   
   /**
-   * Tear down a half-initialised analyzer after a failed start
-   */
-  _discardAnalyzer() {
-    const analyzer = this.audioAnalyzer;
-    this.audioAnalyzer = null;
-    analyzer?.destroy?.().catch?.(() => {});
-  }
-  
-  /**
    * Detach the file element of the current session, if any
    */
   _releaseFileElement() {
     const audio = this._fileElement;
+    this._cancelFilePlay?.();
+    this._fileNeedsTap = false;
     this._fileElement = null;
     this._fileListeners.forEach(remove => remove());
     this._fileListeners = [];
@@ -423,9 +440,14 @@ export class ResonanceApp {
     const generation = ++this._sessionGeneration;
     this._starting = false;
     this.isRunning = false;
+    this._micPaused = false;
+    this.controls?.setMicrophonePaused?.(false);
+    this._resumeAttempt = null;
+    this.calibration?.cancelCalibration();
+    this.updateCalibrationUI();
     this.controls?.setIdle();
     
-    if (this.animationFrame) {
+    if (this.animationFrame !== null) {
       cancelAnimationFrame(this.animationFrame);
       this.animationFrame = null;
     }
@@ -433,19 +455,10 @@ export class ResonanceApp {
     // Release wake lock
     this.wakeLock?.release();
     
-    // Stop session timer (keep display visible briefly)
+    // Stop session timer
     this.sessionTimer?.stop();
     
-    // Stop session recorder and show summary
-    if (this.sessionRecorder?.isRecording) {
-      this.sessionRecorder.stop();
-      this.controls?.setRecordingState(false);
-      const summary = this.sessionRecorder.getSummary();
-      // Only show summary if session was longer than 5 seconds
-      if (summary.totalDurationMs > 5000) {
-        this.sessionSummary?.show(summary);
-      }
-    }
+    this.finishRecording();
     
     // A file keeps playing into the closed context otherwise, and its 'ended'
     // event would later stop whatever session is running then
@@ -462,7 +475,11 @@ export class ResonanceApp {
     // A new session started while we were closing — don't reset it
     if (generation !== this._sessionGeneration) return;
     
-    // Reset visuals
+    this.resetVisuals();
+    console.log('Audio visualization stopped');
+  }
+
+  resetVisuals() {
     this.bodyRenderer?.reset();
     this.frequencyDisplay?.reset();
     this.frequencyReference?.resetTuner();
@@ -470,6 +487,8 @@ export class ResonanceApp {
     this.glowEngine?.reset();
     this.particleSystem?.clear();
     this.noiseGate?.reset();
+    this.ambientEffects?.setIntensity(0);
+    this.ambientEffects?.resetColor();
     
     // Clear overlay visualizations (these would freeze on screen otherwise)
     this.harmonicCascade?.reset();
@@ -480,15 +499,71 @@ export class ResonanceApp {
     
     // Start idle animation
     this.bodyRenderer?.startIdleAnimation();
-    
-    console.log('Audio visualization stopped');
   }
   
+  // File playback requires an explicit Play after a tab switch. Microphone
+  // timing resumes only when the browser actually restores the audio context.
+  syncVisibility() {
+    if (this._fileElement) {
+      if (document.hidden) {
+        this._fileNeedsTap = true;
+        this._cancelFilePlay?.();
+        this._fileElement.pause();
+        this._syncFilePaused(true);
+      }
+      return;
+    }
+    if (!this.isRunning) return;
+    if (document.hidden) {
+      this._pauseMicrophone();
+      this._resumeAttempt = null;
+      this.audioAnalyzer?.suspend();
+    } else if (this._micPaused) {
+      this._resumeAnalysis();
+    }
+  }
+
+  _pauseMicrophone() {
+    if (this._micPaused) return;
+    this._micPaused = true;
+    this.sessionTimer?.pause();
+    this.sessionRecorder?.pause();
+    this.calibration?.cancelCalibration();
+    this.controls?.setMicrophonePaused?.(true);
+    this.updateCalibrationUI();
+  }
+
+  _resumeAnalysis() {
+    // A blocked resume can stay pending until the next tap. Don't enqueue
+    // another promise at display refresh rate or carry it into a new session.
+    if (this._resumeAttempt || !this.audioAnalyzer) return;
+    const attempt = this.audioAnalyzer.resume();
+    this._resumeAttempt = attempt;
+    attempt.then(resumed => {
+      if (!resumed || this._resumeAttempt !== attempt || !this._micPaused || document.hidden) return;
+      this._micPaused = false;
+      this.controls?.setMicrophonePaused?.(false);
+      this.updateCalibrationUI();
+      this.lastFrameTime = performance.now();
+      this.sessionTimer?.resume();
+      this.sessionRecorder?.resume();
+    }).catch(() => {}).finally(() => {
+      if (this._resumeAttempt === attempt) this._resumeAttempt = null;
+    });
+  }
+
   /**
    * Main animation loop
    */
   animate = () => {
     if (!this.isRunning) return;
+    if (this._filePaused && this.isIdle) {
+      // Effects have had time to fade. The body handles idle motion and
+      // gestures independently until Play requests a fresh analysis frame.
+      this.resetVisuals();
+      this.animationFrame = null;
+      return;
+    }
     
     const now = performance.now();
     // A backgrounded tab must not count its entire absence as active sound.
@@ -498,12 +573,14 @@ export class ResonanceApp {
     // iOS Safari: Ensure audio context stays active ('interrupted' is
     // Safari's non-standard state after calls / Siri / other audio)
     const ctxState = this.audioAnalyzer?.audioContext?.state;
-    if ((ctxState === 'suspended' || ctxState === 'interrupted') && !document.hidden && !this._filePaused) {
-      this.audioAnalyzer.audioContext.resume().catch(() => {});
+    const interrupted = ctxState === 'suspended' || ctxState === 'interrupted';
+    if (interrupted && !this._fileElement) this._pauseMicrophone();
+    if ((interrupted || this._micPaused) && !document.hidden && !this._filePaused && !this._fileResumePending) {
+      this._resumeAnalysis();
     }
     
     // Analyze audio
-    const audioData = this._filePaused
+    const audioData = this._filePaused || this._fileElement?.seeking || this._micPaused || interrupted
       ? { isActive: false, dominantDb: -120, dominantFrequency: 0 }
       : this.audioAnalyzer?.analyze();
     
@@ -513,7 +590,10 @@ export class ResonanceApp {
         : this.noiseGate?.process(audioData.dominantDb) || { isOpen: audioData.isActive };
       
       // Update calibration level tracking
-      if (!this._filePaused) this.calibration?.updateLevel(audioData.dominantDb);
+      if (!this._filePaused && !this._micPaused && !interrupted) {
+        this.calibration?.updateLevel(audioData.dominantDb);
+        this.controls?.updateInputLevel?.(audioData.dominantDb, now);
+      }
       
       if (gateResult.isOpen && audioData.isActive) {
         // Active audio - reset idle timer
@@ -541,17 +621,10 @@ export class ResonanceApp {
           this.particleSystem?.update(intensities, this.regionBounds, deltaTime, audioData.dominantFrequency);
         }
         
-        // Update frequency display
+        // A fading region can still be brighter than the current note. Only
+        // use it for the artwork, never as the label for a new pitch.
         const dominant = this.frequencyMapper.getDominantRegion();
-        if (dominant) {
-          this.frequencyDisplay?.update(
-            audioData.dominantFrequency,
-            dominant.intensity,
-            dominant.config.glowHex,
-            dominant.config.label,
-            deltaTime
-          );
-        }
+        this.frequencyDisplay?.update(audioData.dominantFrequency, audioData.dominantAmplitude);
         
         // Update harmonic cascade visualization
         this.harmonicCascade?.update(
@@ -564,7 +637,7 @@ export class ResonanceApp {
         this.cymaticsOverlay?.update(
           audioData.dominantFrequency,
           audioData.dominantAmplitude,
-          dominant?.name,
+          this.frequencyMapper.fundamentalRegion || dominant?.name,
           deltaTime
         );
         
@@ -573,7 +646,8 @@ export class ResonanceApp {
           this.harmonicLines?.update(
             this.frequencyMapper.harmonicContributions,
             this.frequencyMapper.intensities,
-            this.glowEngine.glowStates
+            this.glowEngine.glowStates,
+            this.frequencyMapper.fundamentalRegion
           );
         } else {
           this.harmonicLines?.clear();
@@ -624,10 +698,7 @@ export class ResonanceApp {
         // Let live particles age out instead of freezing mid-air (no new spawns)
         this.particleSystem?.update({}, this.regionBounds, deltaTime, 0);
         
-        // Hide frequency display
-        if (!this.frequencyMapper.isAnyActive(0.1)) {
-          this.frequencyDisplay?.hide();
-        }
+        this.frequencyDisplay?.hide();
         this.frequencyReference?.resetTuner();
         
         // Reset ambient effects
@@ -647,8 +718,7 @@ export class ResonanceApp {
       // Include silence in the timeline rather than stretching active samples over gaps.
       this.sessionRecorder?.record(
         gateResult.isOpen && audioData.isActive ? this.frequencyMapper.intensities : {},
-        gateResult.isOpen && audioData.isActive ? audioData.dominantFrequency : 0,
-        deltaTime
+        gateResult.isOpen && audioData.isActive ? audioData.dominantFrequency : 0
       );
 
       // Render new visualizations
@@ -660,9 +730,28 @@ export class ResonanceApp {
     this.animationFrame = requestAnimationFrame(this.animate);
   }
   
-  /**
-   * Start visualization from an audio file
-   */
+  // Some browsers leave play() or context.resume() pending indefinitely.
+  // Keep the tap synchronous with both calls and release the loading state
+  // on timeout, tab hide or Stop. The same file can then be retried.
+  async _tryPlayFile(audio, analyzer = null) {
+    let timer, cancel;
+    const deadline = new Promise(resolve => {
+      cancel = () => resolve(false);
+      timer = setTimeout(cancel, 5000);
+    });
+    this._cancelFilePlay = cancel;
+    try {
+      const resumed = analyzer ? analyzer.resume() : true;
+      const play = Promise.resolve(audio.play()).then(() => {
+        if (audio !== this._fileElement || this._fileNeedsTap) audio.pause();
+      });
+      return await Promise.race([deadline, Promise.all([resumed, play]).then(([ready]) => ready)]);
+    } finally {
+      clearTimeout(timer);
+      if (this._cancelFilePlay === cancel) this._cancelFilePlay = null;
+    }
+  }
+
   async startFilePlayback(audioElement, fileName) {
     if (!this.isInitialized) { this.audioFileInput?.release(audioElement); return; }
     const stopping = this.stop();
@@ -680,33 +769,40 @@ export class ResonanceApp {
     this.controls?.hideError?.();
     this.controls?.setState(this.config.states.REQUESTING_MIC);
     this._fileElement = audioElement;
+    this._fileNeedsTap = document.hidden;
     this.filePlayer?.attach(audioElement, fileName);
     const current = () => generation === this._sessionGeneration && this._fileElement === audioElement;
     const listen = (event, handler) => {
       audioElement.addEventListener(event, handler);
       this._fileListeners.push(() => audioElement.removeEventListener(event, handler));
     };
-    listen('play', () => { if (current() && this.isRunning) this._syncFilePaused(false); });
-    listen('pause', () => { if (current() && this.isRunning) this._syncFilePaused(true); });
-    listen('ended', () => {
+    // Queued play/pause events can describe an older state after rapid taps.
+    const syncPlayback = () => {
       if (!current() || !this.isRunning) return;
+      if ((document.hidden || this._fileNeedsTap) && !audioElement.paused) audioElement.pause();
+      const paused = Boolean(document.hidden || audioElement.paused || audioElement.ended);
+      if (paused || !this._fileResumePending) this._syncFilePaused(paused);
+    };
+    listen('play', syncPlayback);
+    listen('pause', syncPlayback);
+    listen('ended', () => {
+      if (!current() || !this.isRunning || !audioElement.ended) return;
       this._syncFilePaused(true);
-      if (this.sessionRecorder?.isRecording) {
-        this.sessionRecorder.stop();
-        this.controls?.setRecordingState(false);
-        const summary = this.sessionRecorder.getSummary();
-        if (summary.totalDurationMs > 5000) this.sessionSummary?.show(summary);
-      }
+      this.finishRecording();
     });
     listen('error', () => {
-      if (current() && this.isRunning) this._failFilePlayback(fileName);
+      if (current()) this._failFilePlayback(fileName);
     });
 
     try {
       this.audioAnalyzer = analyzer;
       const success = await analyzer.initFromAudioElement(audioElement, this.filePlayer?.volume ?? .7);
       if (!current()) { await analyzer.destroy(); return; }
-      if (!success) throw new Error('Failed to initialize audio from file');
+      if (!success && !window.AudioContext && !window.webkitAudioContext) {
+        this._failFilePlayback(fileName, 'This browser has no Web Audio support. Try another browser or explore the body without audio.');
+        return;
+      }
+      if (!success || audioElement.error) throw new Error('Failed to initialize audio from file');
       analyzer.setOutputVolume(this.filePlayer?.volume ?? .7);
       this.frequencyMapper = new FrequencyMapper();
       this.noiseGate = new NoiseGate({ threshold: this.calibration?.noiseFloor || -55 });
@@ -715,17 +811,20 @@ export class ResonanceApp {
         this.spectrumArc.audioAnalyzer = analyzer;
         this.spectrumArc.clearCache();
       }
+      this.cacheRegionBounds();
       this.applySettings(this.calibration?.getSettings() || {});
 
       // Some browsers need another tap after the native file picker. Retain the
       // prepared graph in that case, so Play can retry within a user gesture.
-      let needsPlayTap = ['suspended', 'interrupted'].includes(analyzer.audioContext?.state);
-      try { if (!needsPlayTap) await audioElement.play(); }
+      let needsPlayTap = this._fileNeedsTap || document.hidden || ['suspended', 'interrupted'].includes(analyzer.audioContext?.state);
+      try { if (!needsPlayTap) needsPlayTap = !await this._tryPlayFile(audioElement); }
       catch (error) {
-        if (error.name !== 'NotAllowedError') throw error;
+        if (error.name !== 'NotAllowedError' && !(this._fileNeedsTap && error.name === 'AbortError')) throw error;
         needsPlayTap = true;
       }
       if (!current()) { audioElement.pause(); await analyzer.destroy(); return; }
+      this._fileNeedsTap = needsPlayTap || this._fileNeedsTap;
+      if (this._fileNeedsTap) audioElement.pause();
       this.isRunning = true;
       this.controls?.onMicrophoneGranted();
       this.lastFrameTime = performance.now();
@@ -735,6 +834,7 @@ export class ResonanceApp {
       this.wakeLock?.acquire();
       this.sessionTimer?.start();
       this.filePlayer?.setReady();
+      if (document.hidden) audioElement.pause();
       this._syncFilePaused(needsPlayTap || Boolean(audioElement.paused || audioElement.ended));
       if (needsPlayTap) this.filePlayer?.setError('Press Play to start this audio file.');
       if (this.audioFileInput) this.audioFileInput.isPlaying = !this._filePaused;
@@ -748,11 +848,10 @@ export class ResonanceApp {
     }
   }
 
-  _failFilePlayback(fileName) {
+  _failFilePlayback(fileName, message = 'This file could not be played. Choose another MP3, WAV or supported audio file.') {
     // stop() detaches synchronously; show the file-specific error after that.
     this.stop();
-    this.filePlayer?.showFailure(fileName,
-      'This file could not be played. Choose another MP3, WAV or supported audio file.');
+    this.filePlayer?.showFailure(fileName, message);
   }
 
   _syncFilePaused(paused) {
@@ -761,6 +860,7 @@ export class ResonanceApp {
     if (this.audioFileInput) this.audioFileInput.isPlaying = !paused;
     this.controls?.setFilePaused?.(paused);
     if (paused) {
+      this._resumeAttempt = null;
       this.sessionTimer?.pause();
       this.sessionRecorder?.pause();
       this.audioAnalyzer?.suspend();
@@ -771,13 +871,14 @@ export class ResonanceApp {
       this.sessionRecorder?.resume();
       this.lastFrameTime = performance.now();
       this.wakeLock?.acquire();
+      if (this.animationFrame === null) this.animationFrame = requestAnimationFrame(this.animate);
     }
     this.filePlayer?.render();
   }
 
   async toggleFilePlayback() {
     const audio = this._fileElement, analyzer = this.audioAnalyzer;
-    if (!audio || !analyzer || !this.isRunning || this._fileResumePending) return;
+    if (!audio || !analyzer || !this.isRunning || this._fileResumePending || document.hidden) return;
     if (!audio.paused && !audio.ended) {
       audio.pause();
       this._syncFilePaused(true);
@@ -785,19 +886,30 @@ export class ResonanceApp {
     }
     const generation = this._sessionGeneration;
     this._fileResumePending = true;
+    this._fileNeedsTap = false;
     this.filePlayer?.clearError();
     this.filePlayer?.setBusy(true);
     try {
-      if (audio.ended) { audio.currentTime = 0; analyzer.resetPitchTracking(); }
+      if (audio.ended) this.seekFilePlayback(0);
       // Call both before awaiting to preserve the browser's user gesture.
-      await Promise.all([analyzer.resume(), audio.play()]);
+      const resumed = await this._tryPlayFile(audio, analyzer);
       if (generation !== this._sessionGeneration) { audio.pause(); return; }
+      if (!resumed || audio.ended || audio.paused || document.hidden || this._fileNeedsTap) {
+        this._fileNeedsTap = true;
+        audio.pause();
+        analyzer.suspend();
+        this._syncFilePaused(true);
+        if (!resumed && !document.hidden) this.filePlayer?.setError('Playback paused. Press Play to retry.');
+        return;
+      }
       this._syncFilePaused(false);
     } catch (error) {
       if (generation !== this._sessionGeneration) return;
+      this._fileNeedsTap = true;
       audio.pause();
+      analyzer.suspend();
       this._syncFilePaused(true);
-      this.filePlayer?.setError('Playback could not resume. Try Play again, or choose another file.');
+      if (!document.hidden) this.filePlayer?.setError('Playback could not resume. Try Play again, or choose another file.');
     } finally {
       if (generation === this._sessionGeneration) {
         this._fileResumePending = false;
@@ -812,10 +924,10 @@ export class ResonanceApp {
     try {
       audio.currentTime = Math.max(0, Math.min(audio.duration, seconds));
       this.audioAnalyzer?.resetPitchTracking();
-      this.frequencyMapper?.reset();
-      this.noiseGate?.reset();
-      this.frequencyDisplay?.reset();
-      this.frequencyReference?.resetTuner();
+      // Clear old glows, rings and particles before processing the new position.
+      this.resetVisuals();
+      this.isIdle = true;
+      this.silenceStartTime = 0;
       this.filePlayer?.clearError();
       this.filePlayer?.render();
     } catch (_) {
@@ -842,27 +954,10 @@ export class ResonanceApp {
    * Apply a visualization intensity preset
    */
   applyVizPreset(preset) {
-    const presets = {
-      subtle: { glowIntensity: 0.5, particlesEnabled: false, cascadeEnabled: false, cymaticsEnabled: false },
-      standard: { glowIntensity: 1.0, particlesEnabled: true, cascadeEnabled: true, cymaticsEnabled: true },
-      dramatic: { glowIntensity: 1.8, particlesEnabled: true, cascadeEnabled: true, cymaticsEnabled: true }
-    };
-    
-    const settings = presets[preset];
+    const settings = VISUAL_PRESETS[preset];
     if (!settings) return;
     
-    // Apply each setting
-    this.calibration?.setGlowIntensity(settings.glowIntensity);
-    this.calibration?.setParticlesEnabled(settings.particlesEnabled);
-    this.calibration?.setCascadeEnabled(settings.cascadeEnabled);
-    this.calibration?.setCymaticsEnabled(settings.cymaticsEnabled);
-    
-    this.glowEngine?.setIntensityMultiplier(settings.glowIntensity);
-    this.frequencyMapper?.setGlowIntensity(settings.glowIntensity);
-    this.particleSystem?.setEnabled(settings.particlesEnabled);
-    this.harmonicCascade?.setEnabled(settings.cascadeEnabled);
-    this.cymaticsOverlay?.setEnabled(settings.cymaticsEnabled);
-    
+    this.calibration?.applySettings({ vizPreset: preset, ...settings });
     // Update UI controls to reflect preset values
     this.controls?.updateSettingsUI(settings);
   }
@@ -893,7 +988,10 @@ export class ResonanceApp {
           this.harmonicLines.regionXCache[name] = x;
         }
         if (this.resonanceRings) this.resonanceRings.regionCenterCache[name] = { x, y };
-        if (this.spectrumArc) this.spectrumArc.regionYPositions[name] = y;
+        if (this.spectrumArc) {
+          this.spectrumArc.regionXPositions[name] = x;
+          this.spectrumArc.regionYPositions[name] = y;
+        }
         positions[name] = {
           x: (b.centerX - rect.left) / rect.width,
           y: (b.centerY - rect.top) / rect.height
@@ -910,81 +1008,21 @@ export class ResonanceApp {
    * Handle settings changes from UI
    */
   handleSettingsChange(changes) {
-    if (changes.gain !== undefined) {
-      this.calibration?.setGain(changes.gain);
+    if (changes.gain !== undefined || changes.noiseFloor !== undefined) {
+      this.calibration?.cancelCalibration();
+      this.updateCalibrationUI();
     }
-    
-    if (changes.noiseFloor !== undefined) {
-      this.calibration?.setNoiseFloor(changes.noiseFloor);
+    // A slider move should only touch its own module. A preset can update
+    // several settings in one pass without repeatedly rebuilding the theme.
+    if (changes.theme !== undefined) requestAnimationFrame(() => syncThemeColors());
+    if (changes.vizPreset !== undefined) this.applyVizPreset(changes.vizPreset);
+    else this.calibration?.applySettings(changes);
+    if (Object.keys(changes).some(key => Object.hasOwn(VISUAL_PRESETS.standard, key))) {
+      this.controls?.updatePresetUI(this.calibration.getSettings());
     }
-    
-    if (changes.glowIntensity !== undefined) {
-      this.calibration?.setGlowIntensity(changes.glowIntensity);
-    }
-    
-    if (changes.particlesEnabled !== undefined) {
-      this.calibration?.setParticlesEnabled(changes.particlesEnabled);
-    }
-    
-    // Harmonic Cascade toggle
-    if (changes.cascadeEnabled !== undefined) {
-      this.calibration?.setCascadeEnabled(changes.cascadeEnabled);
-      this.harmonicCascade?.setEnabled(changes.cascadeEnabled);
-    }
-    
-    // Cymatics Pattern toggle
-    if (changes.cymaticsEnabled !== undefined) {
-      this.calibration?.setCymaticsEnabled(changes.cymaticsEnabled);
-      this.cymaticsOverlay?.setEnabled(changes.cymaticsEnabled);
-    }
-    
-    // Cymatics Position mode
-    if (changes.cymaticsPosition !== undefined) {
-      this.calibration?.setCymaticsPosition(changes.cymaticsPosition);
-      this.cymaticsOverlay?.setPositionMode(changes.cymaticsPosition);
-    }
-    
-    // Tuner Mode toggle
-    if (changes.tunerEnabled !== undefined) {
-      this.calibration?.setTunerEnabled(changes.tunerEnabled);
-      if (changes.tunerEnabled) {
-        this.frequencyReference?.enableTuner();
-      } else {
-        this.frequencyReference?.disableTuner();
-      }
-    }
-    
-    // Frequency Reference toggle
-    if (changes.freqRefEnabled !== undefined) {
-      this.calibration?.setFreqRefEnabled(changes.freqRefEnabled);
-      if (changes.freqRefEnabled) {
-        this.frequencyReference?.showReference();
-      } else {
-        this.frequencyReference?.hideReference();
-      }
-    }
-    
-    // Light/dark mode changes the --color-* variables the JS visuals read
-    if (changes.theme !== undefined) {
-      requestAnimationFrame(() => syncThemeColors());
-    }
-    
-    // Color Theme
-    if (changes.colorTheme !== undefined) {
-      this.calibration?.setColorTheme(changes.colorTheme);
-      this.applyColorTheme(changes.colorTheme);
-    }
-    
-    // Visualization Intensity Preset
-    if (changes.vizPreset !== undefined) {
-      this.calibration?.setVizPreset(changes.vizPreset);
-      this.applyVizPreset(changes.vizPreset);
-    }
-    
-    // Save settings
     this.calibration?.saveSettings();
   }
-  
+
   /**
    * Apply settings to all modules
    */
@@ -1053,16 +1091,36 @@ export class ResonanceApp {
     // Viz Preset (don't re-apply on load — individual settings already loaded)
   }
   
-  /**
-   * Start auto-calibration
-   */
+  updateCalibrationUI(message) {
+    if (!this.calibrateBtn || !this.calibrationStatus) return;
+    const available = this.isRunning && !this._fileElement && !this._micPaused;
+    this.calibrateBtn.disabled = !available || this.calibration.isCalibrating;
+    this.calibrationStatus.textContent = available
+      ? message || 'Measure room noise before playing.'
+      : 'Start the microphone to measure room noise.';
+  }
+
   async startCalibration() {
-    if (!this.isRunning) {
-      console.warn('Start listening before calibrating');
-      return null;
+    if (!this.isRunning || this._fileElement || this._micPaused || !this.calibration || this.calibration.isCalibrating) return null;
+    const generation = this._sessionGeneration;
+    const pending = this.calibration.startCalibration();
+    const countdown = () => {
+      const remaining = this.calibration.calibrationDuration - (performance.now() - this.calibration.calibrationStartTime);
+      this.updateCalibrationUI(`Keep quiet for ${Math.max(1, Math.ceil(remaining / 1000))}s…`);
+    };
+    countdown();
+    const interval = setInterval(countdown, 1000);
+    try {
+      const result = await pending;
+      if (generation === this._sessionGeneration && !this.calibration.isCalibrating) {
+        this.updateCalibrationUI(result.success
+          ? `Set to ${result.noiseFloor} dB at ${result.gain.toFixed(1)}× sensitivity.`
+          : result.cancelled ? undefined : 'No clear reading. Check the microphone and try again.');
+      }
+      return result;
+    } finally {
+      clearInterval(interval);
     }
-    
-    return await this.calibration?.startCalibration();
   }
   
   /**
@@ -1175,18 +1233,7 @@ function _addModuleListener(target, event, handler, options) {
 }
 
 // Handle visibility change (pause when hidden)
-_addModuleListener(document, 'visibilitychange', () => {
-  if (document.hidden) {
-    if (app.isRunning) {
-      app._fileElement?.pause();
-      app.audioAnalyzer?.suspend();
-    }
-  } else {
-    if (app.isRunning && !app._filePaused) {
-      app.audioAnalyzer?.resume().catch(() => {});
-    }
-  }
-});
+_addModuleListener(document, 'visibilitychange', () => app.syncVisibility());
 
 // Handle resize (recache bounds)
 let resizeTimeout;
@@ -1199,22 +1246,6 @@ _addModuleListener(window, 'resize', () => {
     app.cacheRegionBounds();
   }, 250);
 });
-
-// Prevent context menu
-const _preventContextMenu = (e) => e.preventDefault();
-_addModuleListener(document, 'contextmenu', _preventContextMenu);
-
-// Prevent zooming on double tap — but never on controls, where it swallowed
-// the click of quick successive taps (toggles, theme buttons)
-let lastTouchEnd = 0;
-_addModuleListener(document, 'touchend', (e) => {
-  const now = Date.now();
-  const onControl = e.target?.closest?.('button, input, label, select, a, [role="button"]');
-  if (!onControl && now - lastTouchEnd <= 300) {
-    e.preventDefault();
-  }
-  lastTouchEnd = now;
-}, { passive: false });
 
 // iOS Safari: Resume audio context on any touch/click
 const resumeAudioContext = () => {

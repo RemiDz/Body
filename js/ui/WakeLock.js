@@ -9,35 +9,33 @@ export class WakeLock {
     this.wakeLock = null;
     this.isSupported = 'wakeLock' in navigator;
     this.isActive = false;
-    this._released = false; // Track explicit release to prevent re-acquire race
+    this._generation = 0;
+    this._wanted = false;
   }
 
   async acquire() {
     if (!this.isSupported) return false;
-    this._released = false;
-
-    // Release existing sentinel before acquiring new one (#35)
-    if (this.wakeLock) {
-      try { await this.wakeLock.release(); } catch (_) {}
-      this.wakeLock = null;
-    }
+    if (this.isActive && !this.wakeLock?.released) return true;
+    this._wanted = true;
+    const generation = ++this._generation;
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+    if (document.hidden) return false;
 
     try {
       const sentinel = await navigator.wakeLock.request('screen');
-      // release() ran while the request was pending: don't keep the lock
-      if (this._released) {
-        try { await sentinel.release(); } catch (_) {}
+      // Another session may have started while this request was pending.
+      if (generation !== this._generation || document.hidden || sentinel.released) {
+        try { await sentinel.release(); } catch (_) { /* Lock already released. */ }
         return false;
       }
       this.wakeLock = sentinel;
       this.isActive = true;
 
-      this.wakeLock.addEventListener('release', () => {
+      sentinel.addEventListener('release', () => {
+        if (this.wakeLock !== sentinel) return;
+        this.wakeLock = null;
         this.isActive = false;
-      });
-
-      // Re-acquire on visibility change (tab switch back)
-      document.addEventListener('visibilitychange', this._onVisibilityChange);
+      }, { once: true });
 
       console.log('Wake lock acquired');
       return true;
@@ -48,20 +46,18 @@ export class WakeLock {
   }
 
   async release() {
-    this._released = true;
+    this._wanted = false;
+    this._generation++;
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
 
-    if (this.wakeLock) {
-      try {
-        await this.wakeLock.release();
-      } catch (_) { /* already released */ }
-      this.wakeLock = null;
-      this.isActive = false;
-    }
+    const sentinel = this.wakeLock;
+    this.wakeLock = null;
+    this.isActive = false;
+    try { await sentinel?.release(); } catch (_) { /* already released */ }
   }
 
   _onVisibilityChange = async () => {
-    if (document.visibilityState === 'visible' && !this.isActive && !this._released) {
+    if (document.visibilityState === 'visible' && !this.isActive && this._wanted) {
       await this.acquire();
     }
   };

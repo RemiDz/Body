@@ -11,7 +11,7 @@ const isIOS =
 
 export const AUDIO_CONFIG = {
   fftSize: isIOS ? 4096 : 8192,     // iOS: 4096 for ~10.8Hz bins at 44.1kHz
-  smoothingTimeConstant: 0.75,      // Slightly faster response
+  smoothingTimeConstant: 0,         // Track pitch before smoothing the visual response
   minDecibels: -70,
   maxDecibels: -10,
   noiseFloor: isIOS ? -62 : -55,    // iOS: Adjusted threshold
@@ -20,8 +20,7 @@ export const AUDIO_CONFIG = {
   minFrequency: 30,                 // Hz - extended down from 40
   maxFrequency: 2000,               // Hz - highest frequency to analyze
   harmonicTolerance: 0.03,          // 3% tolerance for harmonic matching
-  maxHarmonicSearch: 10,            // Search up to 10th harmonic
-  fundamentalBias: 1.3              // Prefer lower fundamentals
+  maxHarmonicSearch: 10             // Search up to 10th harmonic
 };
 
 // ===== FREQUENCY TO BODY REGION MAPPING =====
@@ -90,7 +89,7 @@ export const FREQUENCY_REGIONS = {
   thirdEye: {
     min: 494,
     max: 740,
-    center: 523, // C5 - two octaves above root
+    center: 523, // C5 - three octaves above root
     color: { h: 250, s: 50, l: 55 },
     colorHex: '#6655cc',
     glowHex: '#8877ff',
@@ -102,7 +101,7 @@ export const FREQUENCY_REGIONS = {
   crown: {
     min: 740,
     max: 2000,
-    center: 1047, // C6 - three octaves above root
+    center: 1047, // C6 - four octaves above root
     color: { h: 280, s: 60, l: 60 },
     colorHex: '#aa55dd',
     glowHex: '#cc77ff',
@@ -149,16 +148,24 @@ export const VISUAL_CONFIG = {
   particleSpawnRate: 0.3,           // Probability per frame when active
   particleSpawnThreshold: 0.3,      // Minimum intensity to spawn particles
   particleLifetime: [1000, 2000],   // ms range
-  particleSize: [2, 6],             // px range
+  particleSize: [1.4, 3.4],             // px range
   particleSpeed: [20, 40],          // px/second
   particleDrift: 15,                // px horizontal drift
   
-  // Frequency display
-  frequencySmoothing: 0.7,          // Smooth Hz readout
-  frequencyDisplayThreshold: -50,   // dB threshold to show Hz
-  frequencyTransitionSpeed: 150,    // ms for number transitions
   peakThreshold: AUDIO_CONFIG.peakThreshold
 };
+
+export const VISUAL_PRESETS = {
+  subtle: { glowIntensity: 0.5, particlesEnabled: false, cascadeEnabled: false, cymaticsEnabled: false },
+  standard: { glowIntensity: 1.0, particlesEnabled: true, cascadeEnabled: true, cymaticsEnabled: true },
+  dramatic: { glowIntensity: 1.8, particlesEnabled: true, cascadeEnabled: true, cymaticsEnabled: true }
+};
+
+export function matchingPreset(settings) {
+  return Object.keys(VISUAL_PRESETS).find(name =>
+    Object.entries(VISUAL_PRESETS[name]).every(([key, value]) => settings[key] === value)
+  ) || 'custom';
+}
 
 // ===== UI CONFIGURATION =====
 export const UI_CONFIG = {
@@ -197,32 +204,16 @@ export const INSTRUMENT_REFERENCE = {
     description: 'Rich in overtones, activates root through crown'
   },
   crystalBowls: {
-    C4: 261.6,                      // Solar Plexus
-    D4: 293.7,                      // Solar Plexus / Heart
-    E4: 329.6,                      // Heart
-    F4: 349.2,                      // Heart
-    G4: 392.0,                      // Heart / Throat
-    A4: 440.0,                      // Throat
-    B4: 493.9                       // Third Eye
+    C4: 261.6, D4: 293.7, E4: 329.6, F4: 349.2, G4: 392.0, A4: 440.0, B4: 493.9
   },
   singingBowls: {
-    small: [400, 800],              // Heart to Third Eye
-    medium: [250, 500],             // Solar to Throat
-    large: [150, 300]               // Sacral to Solar
+    small: [400, 800],
+    medium: [250, 500],
+    large: [150, 300]
   },
-  didgeridoo: {
-    fundamental: [60, 80],          // Root
-    overtones: 'complex'            // Multiple regions
-  },
-  gong: {
-    range: [50, 1500],              // Full spectrum
-    description: 'Complex wash of frequencies'
-  },
-  tuningForks: {
-    '128Hz': 128,                   // Sacral
-    '256Hz': 256,                   // Solar Plexus
-    '512Hz': 512                    // Throat
-  }
+  didgeridoo: { fundamental: [60, 80], overtones: 'complex' },
+  gong: { range: [50, 1500], description: 'Complex wash of frequencies' },
+  tuningForks: { '128Hz': 128, '256Hz': 256, '512Hz': 512 }
 };
 
 // ===== HELPER FUNCTIONS =====
@@ -277,15 +268,10 @@ export function getAffectedRegions(frequency) {
  */
 export function getResonanceStrength(frequency, regionName) {
   const config = FREQUENCY_REGIONS[regionName];
-  if (!config) return 0;
-  
-  const center = config.center || (config.min + config.max) / 2;
-  const halfWidth = (config.max - config.min) / 2;
-  const distance = Math.abs(frequency - center);
-  
-  // Gaussian curve: sigma = 60% of half-width for nice falloff
-  const sigma = halfWidth * 0.6;
-  const strength = Math.exp(-(distance * distance) / (2 * sigma * sigma));
-  
-  return strength;
+  if (!config || !Number.isFinite(frequency)) return 0;
+  // Musical centres sit at different distances from the two boundaries.
+  // Normalise each side so the response is equal at a shared edge.
+  const span = frequency < config.center ? config.center - config.min : config.max - config.center;
+  const offset = (frequency - config.center) / span;
+  return Math.exp(-0.5 * offset * offset);
 }

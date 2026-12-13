@@ -33,7 +33,7 @@ export class SessionSummary {
         <div class="summary-bar-row">
           <div class="summary-bar-id">
             <span class="summary-chakra-icon" style="background:${r.color}"></span>
-            <span class="summary-bar-label" style="color:${r.glowColor}">${r.label}</span>
+            <span class="summary-bar-label">${r.label}</span>
           </div>
           <div class="summary-bar-track">
             <div class="summary-bar-fill" style="width:${pct}%;background:${r.color}"></div>
@@ -44,16 +44,18 @@ export class SessionSummary {
 
     const timeline = this.buildTimeline(summary.frequencyHistory, summary.totalDurationMs);
 
-    this.overlay = document.createElement('div');
+    const dialog = document.createElement('dialog');
+    this.overlay = dialog;
     this.overlay.className = 'overlay session-summary-overlay';
+    dialog.setAttribute('aria-label', 'Session summary');
     this.overlay.innerHTML = `
       <div class="overlay-content session-summary-content">
-        <h3 class="settings-title">Session Summary</h3>
-        <p class="summary-duration">Duration: ${timeStr}</p>
+        <h3 class="settings-title">Session summary</h3>
+        <p class="summary-duration">${dur < 1000 ? 'Under 1 second' : timeStr} · Time active by region</p>
         <div class="summary-bars">${bars}</div>
         ${timeline ? `
         <div class="summary-sparkline-wrap">
-          <p class="summary-spark-label">Region activity over time</p>
+          <p class="summary-spark-label">Intensity over time</p>
           ${timeline}
         </div>` : ''}
         <div class="summary-actions">
@@ -77,12 +79,18 @@ export class SessionSummary {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `resonance-session-${Date.now()}.json`;
+        a.download = `sonolux-session-${Date.now()}.json`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
       });
 
-    this._lastSummary = summary;
+    dialog.addEventListener('close', () => {
+      if (this.overlay === dialog) this.remove();
+    }, { once: true });
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog) this.remove();
+    });
+    dialog.showModal();
   }
 
   /**
@@ -94,57 +102,41 @@ export class SessionSummary {
     // Check if region data is available (new recorder format)
     if (!history[0].regions) return this.buildLegacySparkline(history, totalDurationMs);
 
-    const w = 300, h = 100, pad = 2;
-    const bandH = (h - pad * 2) / REGION_STACK.length;
-    const maxT = totalDurationMs || history[history.length - 1].time || 1; // Use totalDurationMs for accurate axis (#34)
-
-    let svg = `<svg class="summary-sparkline" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="height:${h}px">`;
-
-    // Draw each region as a horizontal band with varying opacity columns
-    DISPLAY_ORDER.forEach((regionName, bandIdx) => {
-      const cfg = FREQUENCY_REGIONS[regionName];
-      if (!cfg) return;
-      const y = pad + bandIdx * bandH;
-
-      // Draw intensity as small rectangles across time
-      const colW = Math.max(1, (w - pad * 2) / history.length);
-
-      for (let i = 0; i < history.length; i++) {
-        const sample = history[i];
-        const intensity = sample.regions[regionName] || 0;
-        if (intensity < 0.05) continue;
-
-        const x = pad + (sample.time / maxT) * (w - pad * 2);
-        const alpha = Math.min(1, intensity * 1.5);
-
-        svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(colW + 0.5).toFixed(1)}" height="${bandH.toFixed(1)}" fill="${cfg.colorHex}" opacity="${alpha.toFixed(2)}" rx="0.5"/>`;
+    // Average samples into a fixed number of display columns. The JSON
+    // export retains every sample, even for an hours-long performance.
+    const left = 66, width = 232, rowHeight = 14;
+    const duration = totalDurationMs || history.at(-1).time || 1;
+    const columns = Math.min(width, history.length);
+    const columnWidth = width / columns;
+    const bins = Array.from({ length: columns }, () => ({ count: 0, levels: {} }));
+    for (const sample of history) {
+      const col = Math.min(columns - 1, Math.floor(sample.time / duration * columns));
+      const bin = bins[col];
+      bin.count++;
+      for (const region of DISPLAY_ORDER) {
+        bin.levels[region] = (bin.levels[region] || 0) + (sample.regions[region] || 0);
       }
-    });
-
-    // Draw region labels on the left
-    DISPLAY_ORDER.forEach((regionName, bandIdx) => {
-      const cfg = FREQUENCY_REGIONS[regionName];
-      if (!cfg) return;
-      const y = pad + bandIdx * bandH + bandH / 2;
-      svg += `<text x="${pad + 2}" y="${y + 1}" fill="${cfg.glowHex}" font-size="5" font-family="var(--font-body)" dominant-baseline="middle" opacity="0.7">${cfg.label}</text>`;
-    });
-
-    // Draw subtle time markers
-    const numMarkers = Math.min(5, Math.floor(totalDurationMs / 5000) + 1);
-    for (let i = 1; i < numMarkers; i++) {
-      const x = pad + (i / numMarkers) * (w - pad * 2);
-      svg += `<line x1="${x.toFixed(1)}" y1="${pad}" x2="${x.toFixed(1)}" y2="${h - pad}" stroke="rgba(255,255,255,0.08)" stroke-width="0.5"/>`;
     }
 
-    // Time labels at start and end
-    const endMins = Math.floor(totalDurationMs / 60000);
-    const endSecs = Math.floor((totalDurationMs % 60000) / 1000);
-    const endLabel = `${endMins}:${endSecs.toString().padStart(2, '0')}`;
-    svg += `<text x="${pad + 1}" y="${h - 1}" fill="var(--text-dim)" font-size="4.5" font-family="var(--font-body)">0:00</text>`;
-    svg += `<text x="${w - pad - 1}" y="${h - 1}" fill="var(--text-dim)" font-size="4.5" font-family="var(--font-body)" text-anchor="end">${endLabel}</text>`;
-
-    svg += '</svg>';
-    return svg;
+    let svg = `<svg class="summary-sparkline" viewBox="0 0 300 115" style="height:auto" role="img"
+      aria-label="Region intensity over time" font-family="var(--font-body)" font-size="9" fill="var(--text-bright)">`;
+    DISPLAY_ORDER.forEach((name, row) => {
+      const cfg = FREQUENCY_REGIONS[name];
+      const y = row * rowHeight + 1;
+      svg += `<text x="1" y="${y + 9}">${cfg.label}</text>
+        <rect x="${left}" y="${y}" width="${width}" height="11" rx="2" fill="var(--ui-border)"/>`;
+      bins.forEach((bin, col) => {
+        if (!bin.count) return;
+        const level = Math.min(1, bin.levels[name] / bin.count);
+        if (level < 0.01) return;
+        const x = left + col * columnWidth;
+        svg += `<rect x="${x.toFixed(2)}" y="${y}" width="${columnWidth.toFixed(2)}" height="11" fill="${cfg.colorHex}" opacity="${level.toFixed(2)}"/>`;
+      });
+    });
+    const minutes = Math.floor(duration / 60000);
+    const seconds = String(Math.floor(duration / 1000) % 60).padStart(2, '0');
+    return svg + `<text x="${left}" y="111">0:00</text>
+      <text x="${left + width}" y="111" text-anchor="end">${minutes}:${seconds}</text></svg>`;
   }
 
   /** Fallback for sessions recorded before region snapshots were added */
@@ -179,6 +171,7 @@ export class SessionSummary {
   }
 
   remove() {
+    if (this.overlay?.open) this.overlay.close();
     this.overlay?.remove();
     this.overlay = null;
   }

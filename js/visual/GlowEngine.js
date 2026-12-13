@@ -5,7 +5,7 @@
 
 import { VISUAL_CONFIG, FREQUENCY_REGIONS } from '../config.js';
 import { clamp, lerp } from '../utils/math.js';
-import { easeOutQuad, easeInOutSine } from '../utils/easing.js';
+import { easeInOutSine } from '../utils/easing.js';
 
 export class GlowEngine {
   constructor(options = {}) {
@@ -49,6 +49,8 @@ export class GlowEngine {
     for (const [regionName, targetIntensity] of Object.entries(intensities)) {
       const state = this.glowStates[regionName];
       if (!state) continue;
+      state.color = this.regions[regionName].colorHex;
+      state.glowColor = this.regions[regionName].glowHex;
       
       // FrequencyMapper already applies glowIntensityMultiplier
       state.intensity = clamp(targetIntensity, 0, 1);
@@ -120,7 +122,7 @@ export class GlowEngine {
     let totalWeight = 0;
     let r = 0, g = 0, b = 0;
     
-    for (const [regionName, state] of Object.entries(this.glowStates)) {
+    for (const state of Object.values(this.glowStates)) {
       if (state.intensity > 0.1) {
         const weight = state.intensity;
         const color = this.hexToRgb(state.glowColor);

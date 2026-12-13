@@ -1,4 +1,4 @@
-/** Active session duration; manual file pauses are excluded. */
+/** Active session duration, excluding pauses and time in the background. */
 export class SessionTimer {
   constructor() {
     this.startTime = 0;
@@ -9,16 +9,18 @@ export class SessionTimer {
     this.element.className = 'session-timer';
     this.element.id = 'sessionTimer';
     this.element.setAttribute('aria-label', 'Session duration');
+    this.element.setAttribute('role', 'timer');
+    this.element.setAttribute('aria-hidden', 'true');
     this.element.textContent = '0:00';
     this.element.style.opacity = '0';
-    const controls = document.querySelector('.controls');
-    if (controls) controls.parentNode.insertBefore(this.element, controls);
+    document.querySelector('.source-status')?.appendChild(this.element);
   }
 
   start() {
     this.stop();
     this.elapsedMs = 0;
     this.element.style.opacity = '1';
+    this.element.setAttribute('aria-hidden', 'false');
     this.resume();
   }
 
@@ -38,7 +40,11 @@ export class SessionTimer {
     this.tick();
   }
 
-  stop() { this.pause(); }
+  stop() {
+    this.pause();
+    this.element.style.opacity = '0';
+    this.element.setAttribute('aria-hidden', 'true');
+  }
 
   reset() {
     this.stop(); this.elapsedMs = 0;

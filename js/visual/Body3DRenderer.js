@@ -1,23 +1,29 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { FREQUENCY_REGIONS } from '../config.js';
+import { LightTrail, bodyVertex, bodyFragment, floorVertex, floorFragment } from './BodyLight.js';
 
+// Midpoints of the mesh's front and back cross-sections at each level.
 export const BODY_POINTS = {
-  root: [0, .94, .114], sacral: [0, 1.08, .121], solar: [0, 1.23, .128],
-  heart: [0, 1.37, .113], throat: [0, 1.515, .068],
-  thirdEye: [0, 1.696, .142], crown: [0, 1.807, .025],
+  root: [0, .94, .008], sacral: [0, 1.08, .016], solar: [0, 1.23, .015],
+  heart: [0, 1.37, .006], throat: [0, 1.515, 0],
+  thirdEye: [0, 1.696, .031], crown: [0, 1.764, .032],
 };
+const regionNames = Object.keys(BODY_POINTS);
 
 export function decodeBodyGeometry(buffer) {
   if (buffer.byteLength < 16) throw new Error('Incomplete body model');
   const header = new Uint32Array(buffer, 0, 4);
   const [magic, version, count, indexCount] = header;
-  if (magic !== 0x534f4e4f || version !== 1 || count < 3 || indexCount % 3 ||
+  if (magic !== 0x534f4e4f || version !== 1 || count < 3 || indexCount < 3 || indexCount % 3 ||
       buffer.byteLength !== 16 + count * 24 + indexCount * 4) throw new Error('Invalid body model');
-  return {
+  const model = {
     positions: new Float32Array(buffer, 16, count * 3),
     normals: new Float32Array(buffer, 16 + count * 12, count * 3),
     indices: new Uint32Array(buffer, 16 + count * 24, indexCount),
   };
+  if (!model.positions.every(Number.isFinite) || !model.normals.every(Number.isFinite) ||
+      !model.indices.every(i => i < count)) throw new Error('Invalid body model geometry');
+  return model;
 }
 
 export function clampView(view) {
@@ -58,7 +64,6 @@ export class Body3DRenderer {
     canvas.setAttribute('aria-label', '3D body. Drag or use arrow keys to turn. Plus and minus zoom. Home returns to the front.');
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
     this.renderer.debug.onShaderError = () => { this.shaderFailed = true; };
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setClearColor(0x000000, 0);
     this.container.appendChild(canvas);
     this.scene = new THREE.Scene();
@@ -66,7 +71,7 @@ export class Body3DRenderer {
     this.camera.position.set(0, .90, 3.45);
     this.camera.lookAt(0, .90, 0);
     this.body = new THREE.Group();
-    this.body.position.y = .90;
+    this.body.position.y = .93;
     this.scene.add(this.body);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
@@ -81,86 +86,47 @@ export class Body3DRenderer {
     }));
     outerSurface.renderOrder = 0;
     this.body.add(outerSurface);
+    this.trail = new LightTrail();
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         energy: { value: new Float32Array(7) },
-        colours: { value: Object.values(FREQUENCY_REGIONS).map(r => new THREE.Color(r.glowHex)) },
+        colours: { value: regionNames.map(name => new THREE.Color(FREQUENCY_REGIONS[name].glowHex)) },
         centres: { value: Object.values(BODY_POINTS).map(p => new THREE.Vector3(p[0], p[1] - .90, p[2])) },
         lightMode: { value: 0 },
+        motion: { value: 0 },
+        seconds: { value: 0 },
+        historyMap: { value: this.trail.texture },
       },
-      vertexShader: `varying vec3 localPosition; varying vec3 viewNormal; varying vec3 viewDirection;
-        void main() {
-          localPosition = position;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          viewNormal = normalize(normalMatrix * normal);
-          viewDirection = -mv.xyz;
-          gl_Position = projectionMatrix * mv;
-        }`,
-      // A translucent contour surface avoids the shiny, skin-like mannequin appearance.
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,
-      fragmentShader: `uniform float energy[7]; uniform vec3 colours[7]; uniform vec3 centres[7];
-        uniform float lightMode;
-        varying vec3 localPosition; varying vec3 viewNormal; varying vec3 viewDirection;
-        float contour(float coordinate) {
-          float width = max(fwidth(coordinate), 0.0001);
-          float lineDistance = abs(fract(coordinate - 0.5) - 0.5) / width;
-          return 1.0 - smoothstep(0.35, 1.15, lineDistance);
-        }
-        void main() {
-          vec3 n = normalize(viewNormal);
-          float facing = abs(dot(n, normalize(viewDirection)));
-          float rim = pow(1.0 - facing, 1.7);
-          float horizontal = contour(localPosition.y / 0.035);
-          float vertical = contour(localPosition.x / 0.05) * 0.38;
-          float grid = max(horizontal, vertical);
-          vec3 base = mix(vec3(0.025, 0.15, 0.29), vec3(0.015, 0.10, 0.22), lightMode);
-          vec3 edge = mix(vec3(0.18, 0.55, 0.82), vec3(0.025, 0.25, 0.43), lightMode);
-          vec3 colour = base + edge * (0.62 * rim + 0.14 * grid);
-          float alpha = 0.15 + 0.43 * rim + 0.085 * grid;
-          for (int i = 0; i < 7; i++) {
-            vec3 delta = localPosition - centres[i];
-            float width = i < 4 ? 0.115 : 0.065;
-            float glow = exp(-(delta.y * delta.y / (width * width) + delta.x * delta.x / 0.025));
-            float activation = energy[i] * glow;
-            colour += colours[i] * activation * (0.55 + 0.35 * rim);
-            alpha += activation * 0.28;
-          }
-          gl_FragColor = vec4(colour, min(alpha + lightMode * 0.10, 0.88));
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
+      vertexShader: bodyVertex, fragmentShader: bodyFragment,
+      transparent: true, depthWrite: false, side: THREE.FrontSide,
     });
     const surface = new THREE.Mesh(geometry, this.material);
     surface.renderOrder = 1;
     this.body.add(surface);
-    const beadGeometry = new THREE.SphereGeometry(.009, 12, 8);
-    this.beads = Object.entries(BODY_POINTS).map(([name, point]) => {
-      const material = new THREE.MeshBasicMaterial({ color: FREQUENCY_REGIONS[name].glowHex,
-        transparent: true, opacity: .45, depthTest: false });
-      const bead = new THREE.Mesh(beadGeometry, material);
-      bead.position.set(point[0], point[1] - .90, point[2]);
-      bead.renderOrder = 2;
-      this.body.add(bead);
-      return bead;
-    });
-    // A fine horizon ring gives the body a spatial anchor without a solid floor.
-    const orbitPoints = Array.from({ length: 129 }, (_, i) => {
-      const a = i / 128 * Math.PI * 2;
-      return new THREE.Vector3(Math.cos(a) * .44, .015, Math.sin(a) * .33);
-    });
-    const orbitGeometry = new THREE.BufferGeometry().setFromPoints(orbitPoints);
-    this.orbit = new THREE.Line(orbitGeometry, new THREE.LineBasicMaterial({
-      color: 0x72969e, transparent: true, opacity: .30,
+    this.palette = [];
+    this.projectedPoint = new THREE.Vector3();
+
+    // Share the body's rotation so the contact plane always meets the soles.
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(.96, .96), new THREE.ShaderMaterial({
+      uniforms: this.material.uniforms, transparent: true, depthWrite: false,
+      side: THREE.DoubleSide, vertexShader: floorVertex, fragmentShader: floorFragment,
     }));
-    this.scene.add(this.orbit);
+    floor.material.forceSinglePass = true;
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -.90;
+    this.body.add(floor);
     this.bindControls(canvas);
-    this.resizeObserver = new ResizeObserver(() => { this.resize(); this.draw(); });
+    this.resizeObserver = new ResizeObserver(() => {
+      if (this.active) { this.resize(); this.draw(); this.onChange?.(); }
+    });
     this.resizeObserver.observe(this.container);
+    this.listen(this.motionQuery, 'change', () => {
+      if (this.motionQuery.matches) this.autoRotate = false;
+      this.onChange?.();
+    });
     this.listen(document, 'visibilitychange', () => {
       if (document.hidden) this.stopLoop();
-      else if (this.active) this.startLoop();
+      else if (this.active) { this.draw(); this.onChange?.(); this.startLoop(); }
     });
     this.listen(canvas, 'webglcontextlost', event => {
       event.preventDefault();
@@ -183,8 +149,7 @@ export class Body3DRenderer {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       canvas.setPointerCapture(e.pointerId);
-      this.autoRotate = false;
-      this.onChange?.();
+      if (this.autoRotate) { this.autoRotate = false; this.onChange?.(); }
     });
     this.listen(canvas, 'pointermove', e => {
       const previous = this.pointers.get(e.pointerId);
@@ -201,16 +166,20 @@ export class Body3DRenderer {
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.view = clampView(this.view);
       this.draw();
+      this.onChange?.();
     });
     const release = e => this.pointers.delete(e.pointerId);
     for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) this.listen(canvas, event, release);
     this.listen(canvas, 'wheel', e => {
+      if (e.ctrlKey || e.metaKey) return;
       e.preventDefault();
-      this.view.zoom *= Math.exp(-e.deltaY * .001);
-      this.view = clampView(this.view); this.draw();
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1);
+      this.view.zoom *= Math.exp(-pixels * .001);
+      this.view = clampView(this.view); this.draw(); this.onChange?.();
     }, { passive: false });
     this.listen(canvas, 'keydown', e => {
-      if (e.key === 'Home') this.resetView();
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Home') { e.preventDefault(); this.resetView(); return; }
       else if (e.key === 'ArrowLeft') this.view.yaw -= .12;
       else if (e.key === 'ArrowRight') this.view.yaw += .12;
       else if (e.key === 'ArrowUp') this.view.pitch -= .08;
@@ -228,54 +197,88 @@ export class Body3DRenderer {
     this.draw(); this.onChange?.();
   }
 
+  setBufferSize(width, height, ratio) {
+    this.renderer.setDrawingBufferSize(width, height, ratio);
+    // Three floors buffer dimensions but rounds the viewport. On fractional
+    // grid tracks this can crop the right or top pixel and warns in Firefox.
+    const canvas = this.renderer.domElement;
+    this.renderer.setViewport(0, 0, canvas.width / ratio, canvas.height / ratio);
+  }
+
   resize() {
     if (!this.renderer || this.destroyed) return;
     const { width, height } = this.container.getBoundingClientRect();
     if (!width || !height) return;
-    this.renderer.setSize(width, height, false);
+    // Keep fine contours sharp on Retina devices without allocating an
+    // unbounded multisampled framebuffer on very large displays.
+    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2_000_000 / (width * height)));
+    this.setBufferSize(width, height, ratio);
     this.camera.aspect = width / height;
     // Fit the entire model on narrow phones as well as wide desktop layouts.
-    this.camera.position.z = Math.max(3.45, 1.7 / this.camera.aspect);
+    this.camera.position.z = Math.max(3.59, 1.77 / this.camera.aspect);
     this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
   }
 
-  draw(time = performance.now()) {
+  draw(time = performance.now(), force = true) {
     if (!this.renderer || this.destroyed || document.hidden) return;
-    this.body.rotation.set(this.view.pitch, this.view.yaw, 0);
-    this.camera.zoom = this.view.zoom;
-    this.camera.updateProjectionMatrix();
-    const light = document.body.classList.contains('light-theme');
-    this.material.uniforms.lightMode.value = light ? 1 : 0;
-    Object.keys(BODY_POINTS).forEach((name, i) => {
+    const uniforms = this.material.uniforms;
+    const light = document.body.classList.contains('light-theme') ? 1 : 0;
+    let dirty = force || uniforms.lightMode.value !== light;
+    uniforms.lightMode.value = light;
+    for (let i = 0; i < regionNames.length; i++) {
+      const name = regionNames[i];
       const active = Math.max(0, Math.min(1, this.intensities[name] || 0));
-      const idle = this.idle ? (this.motionQuery.matches ? .045 : .045 + .025 * Math.sin(time * .0013 + i * .25)) : 0;
-      this.material.uniforms.energy.value[i] = Math.max(active, idle);
-      this.material.uniforms.colours.value[i].set(FREQUENCY_REGIONS[name].glowHex);
-      this.beads[i].material.color.set(FREQUENCY_REGIONS[name].glowHex);
-      this.beads[i].material.opacity = .2 + active * .75;
-      this.beads[i].scale.setScalar(1 + active * .8);
-    });
+      const energy = Math.fround(active);
+      if (uniforms.energy.value[i] !== energy) {
+        uniforms.energy.value[i] = energy;
+        dirty = true;
+      }
+      const colour = FREQUENCY_REGIONS[name].glowHex;
+      if (this.palette[i] !== colour) {
+        this.palette[i] = colour;
+        uniforms.colours.value[i].set(colour);
+        dirty = true;
+      }
+    }
+    const reduced = this.motionQuery.matches;
+    const playing = this.trail.update(time, uniforms.energy.value, uniforms.colours.value, reduced);
+    const motion = reduced ? 0 : 1;
+    if (!dirty && !playing && uniforms.motion.value === motion && (reduced || !this.idle)) return;
+    uniforms.motion.value = motion;
+    uniforms.seconds.value = reduced ? 0 : (time * .001) % (2 * Math.PI * 100);
+    this.body.rotation.set(this.view.pitch, this.view.yaw, 0);
+    if (this.camera.zoom !== this.view.zoom) {
+      this.camera.zoom = this.view.zoom;
+      this.camera.updateProjectionMatrix();
+    }
     this.renderer.render(this.scene, this.camera);
   }
 
   setActive(active) {
     this.active = active;
     this.pointers.clear();
-    if (active) { this.resize(); this.startLoop(); }
-    else this.stopLoop();
+    if (active) { this.resize(); this.draw(); this.startLoop(); }
+    else { this.stopLoop(); this.autoRotate = false; this.trail.reset(); }
   }
 
   startLoop() {
     if (this.frame || document.hidden || this.destroyed) return;
-    let previous = 0;
+    let previous = performance.now();
+    let next = previous;
     const frame = time => {
       if (!this.active || this.destroyed || document.hidden) { this.frame = null; return; }
-      if (time - previous >= 1000 / 30) {
-        const dt = Math.min((time - previous) / 1000, .1);
-        if (this.autoRotate && !this.motionQuery.matches) this.view.yaw += dt * .16;
+      if (time >= next - 0.5) {
+        const rotating = this.autoRotate && !this.motionQuery.matches;
+        const interval = 1000 / (this.idle && !rotating ? 15 : 30);
+        // Carry the deadline forward so a fractional frame never turns a
+        // nominal 30 fps sequence into an uneven 20–30 fps sequence.
+        next = Math.max(next + interval, time + interval * .5);
+        const dt = Math.max(0, Math.min((time - previous) / 1000, .1));
+        if (rotating) this.view.yaw += dt * .16;
         previous = time;
-        this.draw(time);
-        this.onChange?.();
+        this.draw(time, rotating);
+        if (rotating) this.onChange?.();
       }
       this.frame = requestAnimationFrame(frame);
     };
@@ -286,17 +289,33 @@ export class Body3DRenderer {
 
   getRegionBounds(name) {
     if (!this.renderer || !BODY_POINTS[name]) return null;
-    this.body.updateMatrixWorld(true);
-    const p = new THREE.Vector3(...BODY_POINTS[name]); p.y -= .90;
-    this.body.localToWorld(p); p.project(this.camera);
+    const p = this.projectedPoint.fromArray(BODY_POINTS[name]); p.y -= .90;
+    p.applyMatrix4(this.body.matrixWorld).project(this.camera);
     const rect = this.renderer.domElement.getBoundingClientRect();
     const centerX = rect.left + (p.x + 1) * rect.width / 2;
     const centerY = rect.top + (1 - p.y) * rect.height / 2;
-    const radius = Math.max(10, rect.height * .045 * this.view.zoom);
+    const radius = Math.max(10, rect.height * .045 * this.view.zoom * 3.59 / this.camera.position.z);
     return { x: centerX - radius, y: centerY - radius, width: radius * 2, height: radius * 2, centerX, centerY };
   }
 
-  captureCanvas() { this.draw(); return this.renderer?.domElement; }
+  // Screenshot copies synchronously. A one-frame export may be larger than
+  // the live canvas, without paying its GPU memory cost for every frame.
+  captureCanvas(pixelRatio = 0) {
+    if (!this.renderer || this.destroyed) return;
+    if (pixelRatio > 0) {
+      const { width, height } = this.container.getBoundingClientRect();
+      const ratio = Math.min(pixelRatio, 4, Math.sqrt(4_000_000 / (width * height)),
+        4096 / Math.max(width, height));
+      if (width && height && ratio > this.renderer.getPixelRatio()) {
+        this.setBufferSize(width, height, ratio);
+        queueMicrotask(() => {
+          if (!this.destroyed && this.active) { this.resize(); this.draw(); }
+        });
+      }
+    }
+    this.draw();
+    return this.renderer.domElement;
+  }
 
   destroy() {
     this.destroyed = true; this.abort.abort(); this.stopLoop();
@@ -307,6 +326,7 @@ export class Body3DRenderer {
       if (object.material) materials.add(object.material);
     });
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
+    this.trail?.dispose();
     this.renderer?.dispose(); this.renderer?.domElement.remove();
   }
 }

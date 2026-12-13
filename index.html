@@ -2,30 +2,24 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Sonolux">
-    <meta name="description" content="Real-time sound frequency visualization for the body - a tool for sound healing demonstrations">
-    <meta name="theme-color" content="#08080c">
-    
+    <meta name="description" content="Watch seven regions of a 3D body light up with sound. Use your microphone, open a local audio file or try a seven-note demo.">
+    <meta name="theme-color" content="#0d0e16">
+
     <title>Sonolux — Sound into light</title>
-    
+
     <link rel="manifest" href="manifest.json">
     <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-    
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500&family=Quicksand:wght@300;400;500&display=swap" rel="stylesheet">
-    
     <!-- Styles -->
     <link rel="stylesheet" href="css/themes.css">
     <link rel="stylesheet" href="css/styles.css">
     <link rel="stylesheet" href="css/animations.css">
 </head>
 <body>
-    <div class="app-container" id="app">
+    <main class="app-container is-welcome" id="app">
         <!-- Ambient Background -->
         <div class="ambient-bg" aria-hidden="true">
             <div class="ambient-orb orb-1"></div>
@@ -33,67 +27,104 @@
             <div class="ambient-orb orb-3"></div>
             <div class="vignette"></div>
         </div>
-        
-        <!-- Screenshot Button -->
-        <button class="btn-screenshot" id="screenshotBtn" aria-label="Take screenshot">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <rect x="3" y="5" width="18" height="14" rx="2"/>
-                <circle cx="12" cy="12" r="3.5"/>
-                <path d="M7 5V3h10v2"/>
-            </svg>
-        </button>
-        
-        <!-- Fullscreen Toggle Button -->
-        <button class="btn-fullscreen" id="fullscreenBtn" aria-label="Toggle fullscreen">
-            <svg class="icon-expand" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
-            </svg>
-            <svg class="icon-compress" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>
-            </svg>
-        </button>
-        
-        <!-- Title -->
-        <h1 class="app-title" id="appTitle">Sonolux</h1>
 
-        <div class="body-view-controls" role="group" aria-label="Body view">
-            <button type="button" id="body3dBtn" aria-pressed="false">3D</button>
-            <button type="button" id="body2dBtn" aria-pressed="true">2D</button>
-            <span class="body-view-divider" aria-hidden="true"></span>
-            <button type="button" id="bodyFrontBtn" disabled>Front</button>
-            <button type="button" id="bodyRotateBtn" aria-pressed="false" disabled>Rotate</button>
+        <header class="masthead">
+            <h1 class="brand">
+                <svg viewBox="0 0 40 40" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <circle cx="20" cy="20" r="18" opacity=".45"/><circle cx="20" cy="20" r="14" opacity=".65" stroke-dasharray="22 22" stroke-dashoffset="11"/>
+                    <path d="M9 20h3l2-6 3 12 3-17 3 22 3-16 2 5h3" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span id="appTitle">Sonolux</span>
+            </h1>
+            <div class="tools">
+                <!-- Screenshot Button -->
+                <button class="btn btn-icon btn-screenshot" title="Save image" id="screenshotBtn" aria-label="Take screenshot">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <rect x="3" y="5" width="18" height="14" rx="2"/>
+                        <circle cx="12" cy="12" r="3.5"/>
+                        <path d="M7 5V3h10v2"/>
+                    </svg>
+                </button>
+
+                <!-- Fullscreen Toggle Button -->
+                <button class="btn btn-icon btn-fullscreen" title="Fullscreen" id="fullscreenBtn" aria-label="Toggle fullscreen">
+                    <svg class="icon-expand" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+                    </svg>
+                    <svg class="icon-compress" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/>
+                    </svg>
+                </button>
+                <button class="btn btn-icon" id="settingsBtn" aria-label="Settings" title="Settings" aria-haspopup="dialog">
+                    <svg class="icon icon-settings" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+                </button>
+            </div>
+        </header>
+
+        <section class="welcome" id="welcomeOverlay" aria-labelledby="welcomeTitle">
+            <div class="welcome-content">
+                <h2 id="welcomeTitle">Sound into <em>light</em></h2>
+                <p class="welcome-copy">Play an instrument or choose a song. Watch each note light up a different part of the body.</p>
+                <div class="source-options">
+                    <button class="btn btn-primary" id="allowMicBtn" disabled>
+                        <svg class="icon icon-mic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/></svg><span class="btn-text">Use microphone</span>
+                    </button>
+                    <button class="btn" id="welcomeFileBtn" disabled><svg class="icon icon-file" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/></svg>Open audio file</button>
+                    <button class="btn" id="demoBtn" disabled><svg class="icon icon-play" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16l13-8z" fill="currentColor"/></svg>Play demo <span>14 s</span></button>
+                </div>
+                <button class="btn-text-link" id="exploreBodyBtn">Explore without microphone <span aria-hidden="true">→</span></button>
+                <p class="privacy"><svg class="icon icon-lock" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>Audio stays on your device</p>
+            </div>
+        </section>
+
+        <div class="view">
+            <div class="body-view-controls" role="group" aria-label="Body view">
+                <button type="button" id="body3dBtn" aria-pressed="false">3D</button>
+                <button type="button" id="body2dBtn" aria-pressed="true">2D</button>
+                <span class="body-view-divider" aria-hidden="true"></span>
+                <button type="button" id="bodyFrontBtn" disabled>Front</button>
+                <button type="button" id="bodyRotateBtn" aria-pressed="false" disabled>Rotate</button>
+            </div>
+            <p class="body-view-status" id="bodyViewStatus" role="status">Loading the body…</p>
         </div>
-        <p class="body-view-status" id="bodyViewStatus" role="status">Loading the body…</p>
-        
+
         <!-- Body Visualization Container -->
         <div class="body-container" id="bodyContainer">
             <!-- Body SVG will be injected here -->
             <div class="body-wrapper" id="bodyWrapper"></div>
-            
+
             <!-- Spectrum Arc Overlay (lowest z-index) -->
             <svg id="spectrum-arc" class="overlay-svg"></svg>
-            
+
             <!-- Harmonic Lines Overlay -->
             <svg id="harmonic-lines" class="overlay-svg"></svg>
-            
+
             <!-- Resonance Rings Overlay -->
             <svg id="resonance-rings" class="overlay-svg"></svg>
-            
+
             <!-- Particles Container -->
             <div class="particles-container" id="particlesContainer" aria-hidden="true"></div>
         </div>
-        
-        <!-- Frequency Display - uses visibility to always reserve space -->
-        <div class="frequency-display" id="frequencyDisplay">
-            <div class="freq-note" id="freqNote"></div>
-            <div class="freq-value" id="freqValue">
-                <span class="freq-number">---</span>
-                <span class="freq-unit">Hz</span>
+
+        <div class="reading">
+            <div class="source-status">
+                <span class="status-indicator" id="statusIndicator" role="status">Ready</span>
             </div>
-            <div class="freq-region" id="freqRegion"></div>
-            <div class="freq-active-label" id="freqActiveLabel" aria-live="polite"></div>
+            <div class="frequency-display" id="frequencyDisplay">
+                <div class="freq-value" id="freqValue"><span class="freq-number">—</span> <span class="freq-unit">Hz</span></div>
+                <div class="pitch-name"><span id="freqNote"></span><span id="freqRegion" aria-live="polite"></span></div>
+                <span id="freqInterval"></span>
+                <span class="listening-hint" id="listeningHint">Choose a sound source</span>
+                <span class="listening-hint unpitched-hint">No steady pitch</span>
+            </div>
         </div>
-        
+
+        <aside class="regions" id="regions" aria-label="Frequency reference">
+            <div class="region-heading">Body regions</div>
+            <div id="regionList"></div>
+            <button type="button" class="btn-text-link" id="rangeBtn" aria-pressed="false">Show ranges</button>
+        </aside>
+
         <section id="filePlayer" class="file-player" aria-label="Audio file player" hidden>
             <div class="file-player-heading">
                 <span id="fileName" class="file-player-name"></span>
@@ -114,207 +145,110 @@
             <p id="fileError" class="file-player-error" role="alert" hidden></p>
         </section>
 
-        <!-- Controls -->
         <div class="controls">
-            <div class="status-indicator" id="statusIndicator" aria-label="Status" aria-live="polite" role="status"></div>
-            <button class="btn btn-primary" id="mainBtn" aria-label="Begin Listening">
-                <span class="btn-text">Begin Listening</span>
+            <button class="btn btn-primary" id="mainBtn" aria-label="Begin Listening" disabled>
+                <svg class="icon icon-mic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/></svg><svg class="icon icon-stop" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/></svg><span class="btn-text">Begin Listening</span>
             </button>
-            <button class="btn btn-icon btn-record hidden" id="recordBtn" aria-label="Record session">
+            <button class="btn btn-icon btn-record hidden" id="recordBtn" aria-label="Record session" title="Record region activity">
                 <span class="record-dot"></span>
             </button>
-            <button class="btn btn-icon" id="openFileBtn" aria-label="Open audio file" title="Open audio file" type="button">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                    <path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/>
-                </svg>
+            <button class="btn" id="openFileBtn" aria-label="Open audio file" title="Open audio file" type="button" disabled>
+                <svg class="icon icon-file" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/></svg><span>Open file</span>
             </button>
-            <button class="btn btn-icon" id="settingsBtn" aria-label="Settings">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <circle cx="12" cy="12" r="3"/>
-                    <path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
-                </svg>
+            <button class="btn btn-icon" id="guideBtn" aria-label="Instrument guide" title="Instrument guide" aria-haspopup="dialog">
+                <svg class="icon icon-guide" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-3-2-7-2-10-1v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>
             </button>
+            <button class="btn-text-link" id="sourcesBtn">More sources</button>
         </div>
-        
-        <!-- Welcome Overlay -->
-        <div class="overlay welcome-overlay" id="welcomeOverlay">
-            <div class="overlay-content">
-                <div class="overlay-icon">
-                    <svg width="60" height="60" viewBox="0 0 60 60" fill="none">
-                        <circle cx="30" cy="30" r="28" stroke="currentColor" stroke-width="1" opacity="0.3"/>
-                        <circle cx="30" cy="30" r="20" stroke="currentColor" stroke-width="1" opacity="0.5"/>
-                        <circle cx="30" cy="30" r="12" stroke="currentColor" stroke-width="1" opacity="0.7"/>
-                        <circle cx="30" cy="30" r="4" fill="currentColor"/>
-                    </svg>
-                </div>
-                <h2 class="overlay-title">Sonolux</h2>
-                <p class="overlay-text">
-                    This visualization maps sound frequencies to the human body in real-time. 
-                    Play your instruments and watch as different tones illuminate different regions.
-                </p>
-                <p class="overlay-subtext">
-                    Based on traditional chakra systems — an artistic interpretation for demonstration.
-                </p>
-                <button class="btn btn-primary btn-large" id="allowMicBtn">
-                    <span class="btn-text">Allow Microphone</span>
-                </button>
-                <button class="btn btn-explore" id="exploreBodyBtn">Explore without microphone</button>
-            </div>
-        </div>
-        
-        <!-- Settings Panel -->
-        <div class="overlay settings-overlay hidden" id="settingsOverlay">
+
+        <dialog class="overlay settings-overlay" id="settingsOverlay" aria-labelledby="settingsTitle">
             <div class="overlay-content settings-content">
                 <div class="settings-header">
-                    <h3 class="settings-title">Settings</h3>
-                    <button class="btn btn-icon btn-close" id="closeSettingsBtn" aria-label="Close settings">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <line x1="18" y1="6" x2="6" y2="18"/>
-                            <line x1="6" y1="6" x2="18" y2="18"/>
-                        </svg>
-                    </button>
+                    <h2 class="settings-title" id="settingsTitle">Settings</h2>
+                    <button class="btn btn-icon btn-close" id="closeSettingsBtn" aria-label="Close settings" autofocus><svg class="icon icon-close" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
                 </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Input Sensitivity</label>
-                    <div class="slider-container">
+                <fieldset>
+                    <legend>Sound &amp; tuning</legend>
+                    <div class="setting-row range-setting">
+                        <label for="gainSlider">Input sensitivity</label>
+                        <output for="gainSlider" id="gainValue">1×</output>
                         <input type="range" id="gainSlider" class="slider" min="0.1" max="4" step="0.1" value="1">
-                        <span class="slider-value" id="gainValue">1.0x</span>
                     </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Noise Threshold</label>
-                    <div class="slider-container">
+                    <div class="setting-row range-setting">
+                        <label for="noiseSlider">Noise threshold</label>
+                        <output for="noiseSlider" id="noiseValue">-55 dB</output>
                         <input type="range" id="noiseSlider" class="slider" min="-75" max="-35" step="1" value="-55">
-                        <span class="slider-value" id="noiseValue">-55 dB</span>
                     </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Glow Intensity</label>
-                    <div class="slider-container">
+                    <div class="level-check" id="levelCheck" hidden>
+                        <p>Peak in the 30–2000 Hz band <span id="levelValue"></span></p>
+                        <div class="level-meter" id="levelMeter" aria-hidden="true"></div>
+                        <p>The marker shows the noise threshold.</p>
+                    </div>
+                    <div class="setting-row calibrate">
+                        <button class="btn" type="button" id="calibrateBtn" disabled>Calibrate</button>
+                        <span id="calibrationStatus" role="status">Start the microphone to measure room noise.</span>
+                    </div>
+                    <label class="setting-row" for="tunerToggle">Tuner · A4 = 440 Hz<input type="checkbox" class="toggle" id="tunerToggle"></label>
+                    <label class="setting-row" for="freqRefToggle">Frequency ranges<input type="checkbox" class="toggle" id="freqRefToggle"></label>
+                </fieldset>
+                <fieldset>
+                    <legend>Appearance</legend>
+                    <label class="setting-row" for="themeToggle">Light mode<input type="checkbox" class="toggle" id="themeToggle"></label>
+                    <div class="setting-row choices">
+                        <span id="colorThemeSelectorLabel">Colour palette</span>
+                        <div class="options" id="colorThemeSelector" role="group" aria-labelledby="colorThemeSelectorLabel">
+                            <button data-theme="default" aria-pressed="true" class="active">Chakra</button>
+                            <button data-theme="earth" aria-pressed="false">Earth</button>
+                            <button data-theme="ocean" aria-pressed="false">Ocean</button>
+                            <button data-theme="sunset" aria-pressed="false">Sunset</button>
+                            <button data-theme="mono" aria-pressed="false">Mono</button>
+                        </div>
+                    </div>
+                    <div class="setting-row choices">
+                        <span id="vizPresetSelectorLabel">Visual intensity</span>
+                        <div class="options" id="vizPresetSelector" role="group" aria-labelledby="vizPresetSelectorLabel">
+                            <button data-preset="subtle" aria-pressed="false">Subtle</button>
+                            <button data-preset="standard" aria-pressed="true" class="active">Standard</button>
+                            <button data-preset="dramatic" aria-pressed="false">Dramatic</button>
+                        </div>
+                    </div>
+                    <div class="setting-row range-setting">
+                        <label for="glowSlider">Glow intensity</label>
+                        <output for="glowSlider" id="glowValue">1×</output>
                         <input type="range" id="glowSlider" class="slider" min="0.3" max="2" step="0.1" value="1">
-                        <span class="slider-value" id="glowValue">1.0x</span>
                     </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Particles</label>
-                    <div class="toggle-container">
-                        <input type="checkbox" id="particlesToggle" class="toggle" checked>
-                        <label for="particlesToggle" class="toggle-label"></label>
+                    <label class="setting-row" for="particlesToggle">Particles<input type="checkbox" class="toggle" id="particlesToggle" checked></label>
+                    <label class="setting-row" for="cascade-toggle">Harmonic cascade<input type="checkbox" class="toggle" id="cascade-toggle" checked></label>
+                    <label class="setting-row" for="cymatics-toggle">Cymatics pattern<input type="checkbox" class="toggle" id="cymatics-toggle" checked></label>
+                    <div class="setting-row choices">
+                        <span id="patternPositionLabel">Pattern position</span>
+                        <div class="options" id="patternPosition" role="group" aria-labelledby="patternPositionLabel">
+                            <button id="cymatics-center" aria-pressed="false">Centre</button>
+                            <button id="cymatics-region" aria-pressed="true" class="active">Follow region</button>
+                        </div>
                     </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Light Mode</label>
-                    <div class="toggle-container">
-                        <input type="checkbox" id="themeToggle" class="toggle">
-                        <label for="themeToggle" class="toggle-label"></label>
-                    </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Harmonic Cascade</label>
-                    <div class="toggle-container">
-                        <input type="checkbox" id="cascade-toggle" class="toggle" checked>
-                        <label for="cascade-toggle" class="toggle-label"></label>
-                    </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Cymatics Pattern</label>
-                    <div class="toggle-container">
-                        <input type="checkbox" id="cymatics-toggle" class="toggle" checked>
-                        <label for="cymatics-toggle" class="toggle-label"></label>
-                    </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Cymatics Position</label>
-                    <div class="cymatics-position-toggle">
-                        <button id="cymatics-center">Center</button>
-                        <button id="cymatics-region" class="active">Follow Region</button>
-                    </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Tuner Mode</label>
-                    <div class="toggle-container">
-                        <input type="checkbox" id="tunerToggle" class="toggle">
-                        <label for="tunerToggle" class="toggle-label"></label>
-                    </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Frequency Reference</label>
-                    <div class="toggle-container">
-                        <input type="checkbox" id="freqRefToggle" class="toggle">
-                        <label for="freqRefToggle" class="toggle-label"></label>
-                    </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Color Theme</label>
-                    <div class="cymatics-position-toggle" id="colorThemeSelector">
-                        <button data-theme="default" class="active">Chakra</button>
-                        <button data-theme="earth">Earth</button>
-                        <button data-theme="ocean">Ocean</button>
-                        <button data-theme="sunset">Sunset</button>
-                        <button data-theme="mono">Mono</button>
-                    </div>
-                </div>
-                
-                <div class="settings-group">
-                    <label class="settings-label">Visualization Intensity</label>
-                    <div class="cymatics-position-toggle" id="vizPresetSelector">
-                        <button data-preset="subtle">Subtle</button>
-                        <button data-preset="standard" class="active">Standard</button>
-                        <button data-preset="dramatic">Dramatic</button>
-                    </div>
-                </div>
-                
+                </fieldset>
                 <div class="settings-footer">
-                    <button class="btn" id="instrumentGuideBtn" style="width:100%;margin-bottom:var(--space-md)">
-                        <span class="btn-text">Instrument Guide</span>
-                    </button>
-                    <button class="btn" id="audioFileBtn" style="width:100%;margin-bottom:var(--space-md)">
-                        <span class="btn-text">Play Audio File</span>
-                    </button>
-                    <p class="settings-info">
-                        Sonolux v1.8.0<br>
-                        <span class="settings-note">An artistic visualization based on traditional energy systems</span>
-                    </p>
+                    <button class="btn" id="instrumentGuideBtn" aria-haspopup="dialog"><svg class="icon icon-guide" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-3-2-7-2-10-1v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Instrument guide</button>
+                    <button class="btn" id="audioFileBtn"><svg class="icon icon-file" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/></svg>Open audio file</button>
                 </div>
+                <p class="settings-info">Sonolux v1.9.1 · An artistic interpretation of the seven chakras</p>
             </div>
-        </div>
-        
-        <!-- Error Overlay -->
-        <div class="overlay error-overlay hidden" id="errorOverlay">
+        </dialog>
+
+        <dialog class="overlay error-overlay" id="errorOverlay" aria-labelledby="errorTitle" aria-describedby="errorMessage">
             <div class="overlay-content">
-                <div class="overlay-icon error-icon">
-                    <svg width="50" height="50" viewBox="0 0 50 50" fill="none">
-                        <circle cx="25" cy="25" r="23" stroke="currentColor" stroke-width="2"/>
-                        <line x1="18" y1="18" x2="32" y2="32" stroke="currentColor" stroke-width="2"/>
-                        <line x1="32" y1="18" x2="18" y2="32" stroke="currentColor" stroke-width="2"/>
-                    </svg>
-                </div>
-                <h2 class="overlay-title">Microphone Access Required</h2>
-                <p class="overlay-text" id="errorMessage">
-                    Please allow microphone access to use this visualization.
-                </p>
-                <button class="btn btn-primary" id="retryBtn">
-                    <span class="btn-text">Try Again</span>
-                </button>
+                <h2 class="settings-title" id="errorTitle">Microphone unavailable</h2>
+                <p id="errorMessage"></p>
+                <button class="btn btn-primary" id="retryBtn" autofocus>Try again</button>
+                <button class="btn" id="errorFileBtn">Open audio file</button>
+                <button class="btn-text-link" id="dismissErrorBtn">Explore without microphone</button>
             </div>
-        </div>
-    </div>
-    
-    <!-- Scripts -->
-    <!-- config.js is already imported by app.js, no separate script tag needed (#37) -->
+        </dialog>
+    </main>
+
     <script src="js/app.js" type="module"></script>
-    
+
     <!-- Service Worker Registration -->
     <script>
         if ('serviceWorker' in navigator) {

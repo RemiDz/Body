@@ -3,8 +3,9 @@
  * Renders flowing energy connections between harmonically-related body regions
  */
 
-import { FREQUENCY_REGIONS } from '../config.js';
-import { lerp, clamp, smoothstep } from '../utils/math.js';
+import { motionPreference, resizeCanvas, watchCanvas } from './Effects.js';
+import { FREQUENCY_REGIONS, getRegionForFrequency } from '../config.js';
+import { lerp } from '../utils/math.js';
 
 export class HarmonicCascade {
   constructor(options = {}) {
@@ -69,36 +70,17 @@ export class HarmonicCascade {
       z-index: 10;
     `;
     
-    container.style.position = 'relative';
     container.appendChild(this.canvas);
     
     this.ctx = this.canvas.getContext('2d');
-    this.resize();
-    
-    // Handle resize (stored reference for cleanup)
-    this._resizeHandler = () => this.resize();
-    window.addEventListener('resize', this._resizeHandler);
-    
+    this.unwatch = watchCanvas(this);
     return true;
   }
   
   /**
    * Resize canvas to match container
    */
-  resize() {
-    if (!this.canvas) return;
-    
-    const rect = this.canvas.parentElement.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    
-    this.canvas.width = rect.width * dpr;
-    this.canvas.height = rect.height * dpr;
-    
-    this.ctx.scale(dpr, dpr);
-    
-    this.width = rect.width;
-    this.height = rect.height;
-  }
+  resize() { resizeCanvas(this); }
   
   /**
    * Update cascade based on harmonic profile from audio analyzer
@@ -110,8 +92,7 @@ export class HarmonicCascade {
       return;
     }
     
-    const now = performance.now();
-    this.flowOffset += this.config.flowSpeed * deltaTime;
+    if (!motionPreference?.matches) this.flowOffset += this.config.flowSpeed * deltaTime;
     
     // Find which region the fundamental is in
     const fundamentalRegion = this.getRegionForFrequency(fundamentalFrequency);
@@ -156,12 +137,7 @@ export class HarmonicCascade {
    * Get region name for a frequency
    */
   getRegionForFrequency(frequency) {
-    for (const [name, config] of Object.entries(FREQUENCY_REGIONS)) {
-      if (frequency >= config.min && frequency < config.max) {
-        return name;
-      }
-    }
-    return null;
+    return getRegionForFrequency(frequency)?.name ?? null;
   }
   
   /**
@@ -179,6 +155,7 @@ export class HarmonicCascade {
         // Update target
         cascade.targetOpacity = matching.targetOpacity;
         cascade.amplitude = matching.amplitude;
+        cascade.harmonic = matching.harmonic;
         cascade.opacity = lerp(cascade.opacity, cascade.targetOpacity, fadeSpeed);
       } else {
         // Fade out
@@ -221,9 +198,9 @@ export class HarmonicCascade {
   render() {
     if (!this.ctx || !this.enabled) return;
     
-    // Clear canvas
+    if (!this.hasInk && !this.cascadeLines.length) return;
     this.ctx.clearRect(0, 0, this.width, this.height);
-    
+    this.hasInk = this.cascadeLines.length > 0;
     if (this.cascadeLines.length === 0) return;
     
     // Draw each cascade line
@@ -287,7 +264,9 @@ export class HarmonicCascade {
     this.ctx.stroke();
     
     // Draw flowing particles along the line
-    this.drawFlowingParticles(x1, y1, x2, y2, curveOffset, cascade, fromColor, toColor);
+    if (!motionPreference?.matches) {
+      this.drawFlowingParticles(x1, y1, x2, y2, curveOffset, cascade, fromColor, toColor);
+    }
     
     this.ctx.restore();
   }
@@ -337,6 +316,7 @@ export class HarmonicCascade {
    * Clear immediately (on stop)
    */
   reset() {
+    this.hasInk = false;
     this.cascadeLines = [];
     if (this.ctx) {
       this.ctx.clearRect(0, 0, this.width, this.height);
@@ -360,10 +340,7 @@ export class HarmonicCascade {
    * Clean up resources
    */
   destroy() {
-    if (this._resizeHandler) {
-      window.removeEventListener('resize', this._resizeHandler);
-      this._resizeHandler = null;
-    }
+    this.unwatch?.();
     if (this.canvas && this.canvas.parentElement) {
       this.canvas.parentElement.removeChild(this.canvas);
     }

@@ -1,13 +1,13 @@
 {
   "name": "Sonolux — Sound into light",
   "short_name": "Sonolux",
-  "description": "Real-time sound frequency visualization for the body - a tool for sound healing demonstrations",
+  "description": "Watch your voice, instruments and audio files light up seven regions of a 3D body.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#08080c",
-  "theme_color": "#08080c",
+  "background_color": "#0d0e16",
+  "theme_color": "#0d0e16",
   "categories": ["health", "education", "entertainment"],
   "icons": [
     {

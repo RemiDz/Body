@@ -19,11 +19,15 @@ export class AudioFileInput {
     const file = event.target.files?.[0];
     if (!file) return;
     this.fileInput.value = '';
+    this.playFile(file);
+  }
+
+  playFile(file) {
     this.stop();
     this.audioElement = new Audio(URL.createObjectURL(file));
     this.audioElement.preload = 'metadata';
     this.audioElement.loop = false;
-    this.onFileReady?.(this.audioElement, file.name);
+    return this.onFileReady?.(this.audioElement, file.name);
   }
 
   release(audio = this.audioElement) {

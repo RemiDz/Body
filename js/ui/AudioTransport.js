@@ -24,7 +24,7 @@ export class AudioTransport {
     try {
       const saved = localStorage.getItem('sonolux-file-volume');
       if (saved !== null && Number.isFinite(Number(saved))) this.volume = Math.max(0, Math.min(1, Number(saved)));
-    } catch (_) {}
+    } catch (_) { /* Storage is optional. */ }
     this.listen(this.toggle, 'click', () => this.onToggle?.());
     this.listen(document.getElementById('fileCloseBtn'), 'click', () => this.onClose?.());
     this.listen(document.getElementById('fileChangeBtn'), 'click', () => this.onChange?.());
@@ -40,7 +40,7 @@ export class AudioTransport {
     this.listen(this.seek, 'pointercancel', () => { this.scrubbing = false; this.render(); });
     this.listen(this.volumeInput, 'input', () => {
       this.volume = Math.max(0, Math.min(1, Number(this.volumeInput.value) / 100));
-      try { localStorage.setItem('sonolux-file-volume', String(this.volume)); } catch (_) {}
+      try { localStorage.setItem('sonolux-file-volume', String(this.volume)); } catch (_) { /* Storage is optional. */ }
       this.renderVolume();
       this.onVolume?.(this.volume);
     });
@@ -127,6 +127,8 @@ export class AudioTransport {
     this.mediaListeners = [];
     this.audio = null; this.ready = false; this.busy = false; this.scrubbing = false;
     this.root.hidden = true;
+    this.name.textContent = this.name.title = '';
+    this.status.textContent = '';
     document.getElementById('app')?.classList.remove('has-file-player');
     this.clearError();
   }
