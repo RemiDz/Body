@@ -127,6 +127,8 @@ export class ParticleSystem {
     // Update container offset for proper coordinate conversion
     const containerRect = this.container.getBoundingClientRect();
     this.containerOffset = { x: containerRect.left, y: containerRect.top };
+    this.stageWidth = containerRect.width;
+    this.stageHeight = containerRect.height;
     
     // Cache container-relative centers for all regions (fixes SVG/viewBox mismatch and horizontal mode)
     this.regionCenters = {};
@@ -380,6 +382,10 @@ export class ParticleSystem {
         opacity = particle.opacity * (1 - (progress - 0.6) / 0.4);
       }
       
+      // A spark near the crown must disappear before its glow is clipped.
+      const edge = Math.min(x, y, this.stageWidth - x, this.stageHeight - y);
+      opacity *= clamp(edge / 22, 0, 1);
+
       // Apply frequency-based pulsing to size
       const baseSizeFactor = progress < 0.3 
         ? 1 

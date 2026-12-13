@@ -10,12 +10,11 @@ import { NoiseGate } from './audio/NoiseGate.js';
 import { BodyView } from './visual/BodyView.js';
 import { GlowEngine } from './visual/GlowEngine.js';
 import { ParticleSystem } from './visual/ParticleSystem.js';
-import { AmbientEffects } from './visual/AmbientEffects.js';
 import { HarmonicCascade } from './visual/HarmonicCascade.js';
 import { CymaticsOverlay } from './visual/CymaticsOverlay.js';
 import { HarmonicLines } from './visual/HarmonicLines.js';
 import { ResonanceRings } from './visual/ResonanceRings.js';
-import { SpectrumArc } from './visual/SpectrumArc.js';
+import { SpectrumMeter } from './visual/SpectrumMeter.js';
 import { FrequencyDisplay } from './ui/FrequencyDisplay.js';
 import { Controls } from './ui/Controls.js';
 import { Calibration } from './ui/Calibration.js';
@@ -47,12 +46,11 @@ export class ResonanceApp {
     this.bodyRenderer = null;
     this.glowEngine = null;
     this.particleSystem = null;
-    this.ambientEffects = null;
     this.harmonicCascade = null;
     this.cymaticsOverlay = null;
     this.harmonicLines = null;
     this.resonanceRings = null;
-    this.spectrumArc = null;
+    this.spectrumMeter = null;
     this.frequencyDisplay = null;
     this.controls = null;
     this.calibration = null;
@@ -231,12 +229,8 @@ export class ResonanceApp {
     const particlesContainer = document.getElementById('particlesContainer');
     this.particleSystem = new ParticleSystem(particlesContainer);
     
-    // Ambient effects
-    const ambientContainer = document.querySelector('.ambient-bg');
-    this.ambientEffects = new AmbientEffects(ambientContainer);
-    this.ambientEffects.init();
-    this.ambientEffects.start();
-    
+    this.spectrumMeter = new SpectrumMeter(document.getElementById('spectrumTrace'));
+
     // Harmonic cascade visualization
     this.harmonicCascade = new HarmonicCascade();
     this.harmonicCascade.init('.body-container');
@@ -364,15 +358,6 @@ export class ResonanceApp {
         threshold: this.calibration?.noiseFloor || -55
       });
       
-      // Initialize spectrum arc (requires audioAnalyzer)
-      if (!this.spectrumArc) {
-        this.spectrumArc = new SpectrumArc('#bodyContainer', this.audioAnalyzer);
-      } else {
-        // Update audioAnalyzer reference (it's recreated on each start)
-        this.spectrumArc.audioAnalyzer = this.audioAnalyzer;
-        // Re-cache positions in case layout changed since construction
-        this.spectrumArc.clearCache();
-      }
       this.cacheRegionBounds();
       
       // Apply current settings
@@ -487,15 +472,13 @@ export class ResonanceApp {
     this.glowEngine?.reset();
     this.particleSystem?.clear();
     this.noiseGate?.reset();
-    this.ambientEffects?.setIntensity(0);
-    this.ambientEffects?.resetColor();
     
     // Clear overlay visualizations (these would freeze on screen otherwise)
     this.harmonicCascade?.reset();
     this.cymaticsOverlay?.reset();
     this.harmonicLines?.clear();
     this.resonanceRings?.clear();
-    this.spectrumArc?.clear();
+    this.spectrumMeter?.clear();
     
     // Start idle animation
     this.bodyRenderer?.startIdleAnimation();
@@ -659,23 +642,12 @@ export class ResonanceApp {
           this.frequencyMapper.intensities
         );
         
-        // Update spectrum arc visualization
-        this.spectrumArc?.update(audioData);
+        this.spectrumMeter?.update(this.audioAnalyzer, now);
         
         // Update tuner display
         if (this.frequencyReference?.isTunerMode) {
           this.frequencyReference.updateTuner(audioData.dominantFrequency);
         }
-        
-        // Update ambient effects
-        const totalEnergy = this.frequencyMapper.getTotalEnergy();
-        this.ambientEffects?.setIntensity(totalEnergy * 0.3);
-        
-        // Color tint based on dominant region
-        if (dominant) {
-          this.ambientEffects?.setColorTint(dominant.config.colorHex);
-        }
-        
       } else {
         // No active audio
         if (!this.silenceStartTime) {
@@ -701,18 +673,14 @@ export class ResonanceApp {
         this.frequencyDisplay?.hide();
         this.frequencyReference?.resetTuner();
         
-        // Reset ambient effects
-        this.ambientEffects?.setIntensity(0);
-        this.ambientEffects?.resetColor();
-        
         // Fade out cascade and cymatics
         this.harmonicCascade?.update(null, 0, deltaTime);
         this.cymaticsOverlay?.update(0, 0, null, deltaTime);
         
-        // Clear harmonic lines, resonance rings, and spectrum arc
+        // Clear harmonic lines, resonance rings, and spectrum meter
         this.harmonicLines?.clear();
         this.resonanceRings?.clear();
-        this.spectrumArc?.clear();
+        this.spectrumMeter?.clear();
       }
       
       // Include silence in the timeline rather than stretching active samples over gaps.
@@ -806,11 +774,6 @@ export class ResonanceApp {
       analyzer.setOutputVolume(this.filePlayer?.volume ?? .7);
       this.frequencyMapper = new FrequencyMapper();
       this.noiseGate = new NoiseGate({ threshold: this.calibration?.noiseFloor || -55 });
-      if (!this.spectrumArc) this.spectrumArc = new SpectrumArc('#bodyContainer', analyzer);
-      else {
-        this.spectrumArc.audioAnalyzer = analyzer;
-        this.spectrumArc.clearCache();
-      }
       this.cacheRegionBounds();
       this.applySettings(this.calibration?.getSettings() || {});
 
@@ -988,10 +951,6 @@ export class ResonanceApp {
           this.harmonicLines.regionXCache[name] = x;
         }
         if (this.resonanceRings) this.resonanceRings.regionCenterCache[name] = { x, y };
-        if (this.spectrumArc) {
-          this.spectrumArc.regionXPositions[name] = x;
-          this.spectrumArc.regionYPositions[name] = y;
-        }
         positions[name] = {
           x: (b.centerX - rect.left) / rect.width,
           y: (b.centerY - rect.top) / rect.height
@@ -1171,12 +1130,11 @@ export class ResonanceApp {
     
     this.bodyRenderer?.destroy();
     this.particleSystem?.destroy();
-    this.ambientEffects?.destroy();
     this.harmonicCascade?.destroy();
     this.cymaticsOverlay?.destroy();
     this.harmonicLines?.destroy();
     this.resonanceRings?.destroy();
-    this.spectrumArc?.destroy();
+    this.spectrumMeter?.clear();
     this.controls?.destroy();
     this.sessionTimer?.destroy();
     this.frequencyReference?.destroy();
@@ -1196,12 +1154,11 @@ export class ResonanceApp {
     this.bodyRenderer = null;
     this.glowEngine = null;
     this.particleSystem = null;
-    this.ambientEffects = null;
     this.harmonicCascade = null;
     this.cymaticsOverlay = null;
     this.harmonicLines = null;
     this.resonanceRings = null;
-    this.spectrumArc = null;
+    this.spectrumMeter = null;
     this.frequencyDisplay = null;
     this.controls = null;
     this.calibration = null;
@@ -1242,7 +1199,6 @@ _addModuleListener(window, 'resize', () => {
   resizeTimeout = setTimeout(() => {
     app.harmonicLines?.clearCache();
     app.resonanceRings?.clearCache();
-    app.spectrumArc?.clearCache();
     app.cacheRegionBounds();
   }, 250);
 });

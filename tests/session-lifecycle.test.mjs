@@ -25,7 +25,6 @@ function makeApp({ render = false } = {}) {
   app.granted = 0;
   app.controls = { onMicrophoneGranted: () => app.granted++, onMicrophoneError: () => {},
     setIdle: () => {}, setState: () => {}, hideSettings: () => {} };
-  app.spectrumArc = { clearCache() {}, clear() {} };
   if (!render) app.animate = () => {};
   return app;
 }

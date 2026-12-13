@@ -17,7 +17,6 @@ export class HarmonicCascade {
     this.config = {
       lineWidth: 2,
       maxLineWidth: 6,
-      glowBlur: 15,
       flowSpeed: 0.003,        // Speed of flowing particles
       particlesPerLine: 8,
       fadeInDuration: 300,
@@ -230,39 +229,25 @@ export class HarmonicCascade {
     const opacity = cascade.opacity;
     const lineWidth = lerp(this.config.lineWidth, this.config.maxLineWidth, cascade.amplitude);
     
-    // Draw glow line
+    // Stroke one path at three widths. Canvas filters can leave a
+    // rectangular blur boundary on mobile when the target is near the crown.
     this.ctx.save();
-    this.ctx.globalAlpha = opacity * 0.3;
-    this.ctx.strokeStyle = fromColor;
-    this.ctx.lineWidth = lineWidth + this.config.glowBlur;
-    this.ctx.lineCap = 'round';
-    this.ctx.filter = `blur(${this.config.glowBlur}px)`;
-    
-    this.ctx.beginPath();
-    this.ctx.moveTo(x1, y1);
-    
-    // Curved path (slight S-curve for organic feel)
-    const midY = (y1 + y2) / 2;
-    const curveOffset = (Math.sin(this.flowOffset * 2) * 10);
-    this.ctx.quadraticCurveTo(x1 + curveOffset, midY, x2, y2);
-    
-    this.ctx.stroke();
-    this.ctx.filter = 'none';
-    
-    // Draw core line with gradient
     const gradient = this.ctx.createLinearGradient(x1, y1, x2, y2);
     gradient.addColorStop(0, fromColor);
     gradient.addColorStop(1, toColor);
-    
-    this.ctx.globalAlpha = opacity * 0.6;
     this.ctx.strokeStyle = gradient;
-    this.ctx.lineWidth = lineWidth;
-    
+    this.ctx.lineCap = 'round';
+    const midY = (y1 + y2) / 2;
+    const curveOffset = Math.sin(this.flowOffset * 2) * 7;
     this.ctx.beginPath();
     this.ctx.moveTo(x1, y1);
     this.ctx.quadraticCurveTo(x1 + curveOffset, midY, x2, y2);
-    this.ctx.stroke();
-    
+    for (const width of [3, 1.5, .6]) {
+      this.ctx.globalAlpha = opacity * .24 / (width * width);
+      this.ctx.lineWidth = lineWidth * width;
+      this.ctx.stroke();
+    }
+
     // Draw flowing particles along the line
     if (!motionPreference?.matches) {
       this.drawFlowingParticles(x1, y1, x2, y2, curveOffset, cascade, fromColor, toColor);

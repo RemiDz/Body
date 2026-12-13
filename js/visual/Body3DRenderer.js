@@ -46,6 +46,10 @@ export class Body3DRenderer {
     this.pointers = new Map();
     this.autoRotate = false;
     this.motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    // The Windows WebKit compositor can lose the presented WebGL layer
+    // after a buffer resize even though readPixels still returns the model.
+    // Keep that port's backing store stable across layout and capture.
+    this.fixedSurface = navigator.vendor === 'Apple Computer, Inc.' && navigator.platform.startsWith('Win');
     this.abort = new AbortController();
   }
 
@@ -198,10 +202,12 @@ export class Body3DRenderer {
   }
 
   setBufferSize(width, height, ratio) {
+    const canvas = this.renderer.domElement;
+    if (canvas.width === Math.floor(width * ratio) && canvas.height === Math.floor(height * ratio)
+        && this.renderer.getPixelRatio() === ratio) return;
     this.renderer.setDrawingBufferSize(width, height, ratio);
     // Three floors buffer dimensions but rounds the viewport. On fractional
     // grid tracks this can crop the right or top pixel and warns in Firefox.
-    const canvas = this.renderer.domElement;
     this.renderer.setViewport(0, 0, canvas.width / ratio, canvas.height / ratio);
   }
 
@@ -211,8 +217,15 @@ export class Body3DRenderer {
     if (!width || !height) return;
     // Keep fine contours sharp on Retina devices without allocating an
     // unbounded multisampled framebuffer on very large displays.
-    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2_000_000 / (width * height)));
-    this.setBufferSize(width, height, ratio);
+    if (!this.fixedSurface || !this.surfaceReady) {
+      // Allow room for the tall listening view when starting in the
+      // shorter welcome layout. The camera always fits the actual stage.
+      const w = this.fixedSurface ? Math.max(width, Math.min(820, window.innerWidth)) : width;
+      const h = this.fixedSurface ? Math.max(height, window.innerHeight, w) : height;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2_000_000 / (w * h)));
+      this.setBufferSize(w, h, ratio);
+      this.surfaceReady = true;
+    }
     this.camera.aspect = width / height;
     // Fit the entire model on narrow phones as well as wide desktop layouts.
     this.camera.position.z = Math.max(3.59, 1.77 / this.camera.aspect);
@@ -302,7 +315,7 @@ export class Body3DRenderer {
   // the live canvas, without paying its GPU memory cost for every frame.
   captureCanvas(pixelRatio = 0) {
     if (!this.renderer || this.destroyed) return;
-    if (pixelRatio > 0) {
+    if (pixelRatio > 0 && !this.fixedSurface) {
       const { width, height } = this.container.getBoundingClientRect();
       const ratio = Math.min(pixelRatio, 4, Math.sqrt(4_000_000 / (width * height)),
         4096 / Math.max(width, height));

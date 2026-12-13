@@ -51,7 +51,6 @@
   --on-accent: #1c1922;
   --panel: #1a1b27;
   --edge: #c4c3e33b;
-  --aura: #9399dc21;
   --field: #c4cbed;
   color-scheme: dark;
   --status-error: #ff4455;
@@ -183,7 +182,6 @@
   --on-accent: white;
   --panel: #fffefa;
   --edge: #3d394e42;
-  --aura: #998ec435;
   --field: #4a4669;
   color-scheme: light;
   --status-error: #dd3344;
@@ -286,28 +284,6 @@
 .light-theme .svg-fill-subtle { fill: rgba(50,40,70,0.05) !important; }
 .light-theme .svg-fill-medium { fill: rgba(50,40,70,0.08) !important; }
 .light-theme .svg-vertebra { fill: rgba(50,40,70,0.18) !important; }
-
-/* Light theme ambient orbs */
-.light-theme .ambient-orb {
-  opacity: 0.15;
-}
-
-.light-theme .ambient-orb.orb-1 {
-  background: radial-gradient(circle, rgba(150, 100, 200, 0.2), transparent 70%);
-}
-
-.light-theme .ambient-orb.orb-2 {
-  background: radial-gradient(circle, rgba(100, 150, 200, 0.2), transparent 70%);
-}
-
-.light-theme .ambient-orb.orb-3 {
-  background: radial-gradient(circle, rgba(200, 156, 110, 0.2), transparent 70%);
-}
-
-/* Light theme vignette - subtle warm */
-.light-theme .vignette {
-  background: radial-gradient(ellipse at center, transparent 50%, rgba(200, 180, 160, 0.15) 100%);
-}
 
 @media (prefers-contrast: more) {
   :root, .light-theme { --text-dim: var(--text-bright); --edge: currentColor; }

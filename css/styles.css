@@ -45,18 +45,53 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
     calc(var(--safe-bottom) + var(--pad)) calc(var(--safe-left) + var(--side));
   overflow: hidden auto; overscroll-behavior: contain;
 }
-.ambient-bg, .vignette { position: absolute; inset: 0; pointer-events: none; }
-.ambient-bg {
-  overflow: hidden; z-index: var(--z-bg);
-  background: radial-gradient(ellipse at 74% 14%, #78669c1c, transparent 56%),
-    radial-gradient(ellipse at 0% 85%, #b2796012, transparent 55%);
+/* Anchor the water to the bottom of the stage in every grid layout. The
+   lake fades into the page below the feet, including on short screens. */
+.lake-scene {
+  position: absolute; inset: 0; grid-row-end: body-end; height: 116%;
+  max-height: 100vh; max-height: 100dvh;
+  pointer-events: none; z-index: var(--z-bg);
+  --figure-x: 50%; --shade-width: 30%;
 }
-.ambient-orb { position: absolute; border-radius: 50%; filter: blur(80px); }
-.orb-1 { left: -100px; top: -150px; width: 420px; height: 420px; background: #9693b8; }
-.orb-2 { bottom: 0; right: 12%; width: 310px; height: 200px; background: #956864; }
-.orb-3 { top: 30%; left: 36%; width: 30%; height: 34%; background: #726ca3; }
-.vignette { box-shadow: inset 0 0 100px #0908125c; }
-.light-theme .vignette { box-shadow: none; }
+.lake-scene img, .lake-scene::after {
+  display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+}
+.lake-scene img { object-fit: cover; object-position: 50% 68%; }
+.lake-scene::after {
+  content: "";
+  background:
+    linear-gradient(to bottom, #0d0e16a8, #0d0e1624 38%, #0d0e1629 68%, #0d0e1652 82%, var(--bg-deep) 99%),
+    radial-gradient(ellipse var(--shade-width) 52% at var(--figure-x) 63%, #080c22d1, transparent);
+}
+.light-theme .lake-scene::after {
+  background: linear-gradient(to bottom, #f5f2edee, #f5f2edce 50%, #f5f2ed9e 68%, #f5f2edcf 84%, var(--bg-deep) 99%);
+}
+@media (min-aspect-ratio: 9/10) {
+  .lake-scene { height: 104%; }
+  .lake-scene img { object-position: 50% 74%; }
+}
+@media (min-width: 540px) and (orientation: landscape), (min-width: 820px) {
+  .lake-scene { --shade-width: 20%; }
+  .lake-scene::before {
+    content: ""; position: absolute; inset: 0; z-index: 1;
+    background: linear-gradient(90deg, var(--shade), transparent 49%, var(--shade));
+    --shade: #0d0e16ab;
+  }
+  .light-theme .lake-scene::before { --shade: #f5f2edb5; }
+}
+@media (min-width: 540px) and (orientation: landscape) {
+  .is-welcome .lake-scene { --figure-x: 73%; }
+  .is-welcome .lake-scene::before {
+    background: linear-gradient(90deg, var(--shade) 28%, transparent 68%);
+  }
+}
+@media (orientation: landscape) and (max-height: 569px),
+       (orientation: landscape) and (max-width: 819px) {
+  .app-container:not(.is-welcome) .lake-scene { --figure-x: 25%; }
+  .app-container:not(.is-welcome) .lake-scene::before {
+    background: linear-gradient(90deg, transparent 30%, var(--shade) 72%);
+  }
+}
 
 .masthead, .tools, .brand { display: flex; align-items: center; }
 .masthead { grid-area: head; width: 100%; justify-content: space-between; }
@@ -124,10 +159,6 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
 .body-3d-canvas { touch-action: none; cursor: grab; }
 .body-3d-canvas:active { cursor: grabbing; }
 .body-container.is-3d .body-wrapper { visibility: hidden; pointer-events: none; }
-.body-container::before {
-  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(ellipse 42% 70% at 50% 46%, var(--aura), transparent);
-}
 .body-3d-canvas:focus-visible { outline-offset: -2px; }
 
 /* ===== BODY SVG STYLING ===== */
@@ -252,27 +283,6 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
   --region-glow: var(--color-crown-glow);
 }
 
-/* ===== SPECTRUM ARC ===== */
-#spectrum-arc {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-  transition: opacity 500ms ease-out;
-}
-
-.is-3d #spectrum-arc { z-index: 0; }
-.is-3d .spectrum-arc-path { stroke-width: 1.05; }
-.spectrum-arc-path {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 /* ===== HARMONIC LINES ===== */
 #harmonic-lines {
   position: absolute;
@@ -334,7 +344,6 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
   height: 100%;
   pointer-events: none;
   z-index: 10;
-  mix-blend-mode: screen;
 }
 
 .cymatics-overlay-canvas {
@@ -345,7 +354,6 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
   height: 100%;
   pointer-events: none;
   z-index: 5;
-  mix-blend-mode: screen;
   opacity: 0.7;
 }
 
@@ -356,6 +364,11 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
 .source-status, .region-heading { color: var(--text-dim); font-size: .73rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
 .status-indicator::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-dim); }
 .status-indicator.listening::before { background: var(--status-listening); box-shadow: 0 0 10px var(--status-listening); }
+.spectrum-meter {
+  order: 1; width: 112px; height: 17px; min-width: 0; flex-shrink: 2;
+  stroke: var(--highlight); stroke-width: 1.65; stroke-linecap: round; fill: none;
+}
+.status-indicator:not(.listening) ~ .spectrum-meter { display: none; }
 .session-timer { letter-spacing: .02em; }
 .session-timer[aria-hidden="true"] { display: none; }
 .frequency-display {
@@ -367,7 +380,10 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
 #freqRegion::before { content: "·"; margin-right: .55rem; }
 .frequency-display[data-unpitched] #listeningHint, .frequency-display:not([data-unpitched]) .unpitched-hint { display: none; }
 .listening-hint { font-size: .9rem; color: var(--text-mid); }
-.frequency-display:not(.has-pitch) :is(.pitch-name, #freqInterval) { visibility: hidden; position: absolute; }
+.frequency-display:not(.has-pitch) :is(.pitch-name, #freqInterval, .freq-value) { display: none; }
+/* Keep the figure still when the first tuned reading arrives. */
+.frequency-display:not(.has-pitch) + .tuner-display { visibility: hidden; }
+.frequency-display:not(.has-pitch):has(+ .tuner-display) .listening-hint { padding-top: 20px; }
 .frequency-display.has-pitch .listening-hint, #freqInterval { display: none; }
 .has-pitch .freq-number, #freqRegion { color: color-mix(in srgb, var(--pitch), var(--text-pure) 43%); }
 .has-pitch .freq-number { text-shadow: 0 0 32px color-mix(in srgb, var(--pitch) 34%, transparent); }
@@ -476,6 +492,7 @@ button, .session-timer, .freq-number { font-variant-numeric: tabular-nums; }
   .reading { text-align: left; justify-self: end; width: min(305px, 100%); }
   .source-status, .pitch-name { justify-content: flex-start; }
   .frequency-display { display: block; min-height: 150px; }
+  .frequency-display:not(.has-pitch) { padding-top: 20px; }
   .freq-value { font-size: clamp(2.7rem, 4.65vw, 5.75rem); margin-block: 12px 10px; }
   .freq-unit { font-size: 1.3rem; }
   .pitch-name, .listening-hint { font-size: clamp(1rem, 1.4vw, 1.3rem); }

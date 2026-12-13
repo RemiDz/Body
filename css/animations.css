@@ -326,11 +326,6 @@
     transition-duration: 0.01ms !important;
   }
   
-  .ambient-orb {
-    animation: none;
-    opacity: 0.3;
-  }
-  
   .status-indicator.listening {
     animation: none;
   }

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AUDIO_CONFIG, FREQUENCY_REGIONS } from '../js/config.js';
+import { FREQUENCY_REGIONS } from '../js/config.js';
 import { HarmonicCascade } from '../js/visual/HarmonicCascade.js';
 import { HarmonicLines } from '../js/visual/HarmonicLines.js';
 import { CymaticsOverlay } from '../js/visual/CymaticsOverlay.js';
-import { SpectrumArc } from '../js/visual/SpectrumArc.js';
+import { SpectrumMeter } from '../js/visual/SpectrumMeter.js';
 import { ResonanceRings } from '../js/visual/ResonanceRings.js';
 import { resizeCanvas } from '../js/visual/Effects.js';
 
@@ -47,37 +47,58 @@ test('a fresh cymatics pattern starts on the new sound after a reset', () => {
   assert.deepEqual(overlay.position, overlay.regionPositions.throat);
 });
 
-test('spectrum retains narrow peaks between display samples and follows rotated body anchors', () => {
-  const names = Object.keys(FREQUENCY_REGIONS);
-  const arc = Object.assign(Object.create(SpectrumArc.prototype), {
-    numBands: 64, audioConfig: AUDIO_CONFIG, smoothedData: Array(64).fill(0), stops: [],
-    regionXPositions: Object.fromEntries(names.map((name, i) => [name, 150 + i * 4])),
-    regionYPositions: Object.fromEntries(names.map((name, i) => [name, 350 - i * 30])),
-  });
+test('the source meter keeps narrow peaks and separates the highest overtones', () => {
+  const meter = new SpectrumMeter({ setAttribute() {} });
   const bins = Array.from({ length: 2001 }, (_, frequency) => ({
     frequency, amplitude: frequency === 711 ? .92 : frequency === 1500 ? .6 : frequency === 2000 ? .8 : 0,
   }));
-  const { right, left } = arc.getArcPoints();
-  assert.equal(right.length, 7);
-  right.forEach((p, i) => assert.equal((p.x + left[i].x) / 2, arc.regionXPositions[names[i]]));
-  const silent = arc.buildPathData(right);
-  arc.smoothedData = arc.downsampleFrequencyData(bins);
-  assert.equal(Math.max(...arc.smoothedData), .92);
-  assert.ok(arc.smoothedData.slice(56, -1).includes(.6));
-  assert.equal(arc.smoothedData.at(-1), .8);
-  assert.notEqual(arc.buildPathData(right), silent);
-  assert.doesNotMatch(arc.buildPathData(left, -1), /NaN|undefined/);
+  const bands = meter.downsampleFrequencyData(bins);
+  assert.equal(Math.max(...bands), .92);
+  assert.ok(bands.slice(56, -1).includes(.6));
+  assert.equal(bands.at(-1), .8);
+});
+
+test('the meter stays inside its viewBox with every band active and clears on silence', () => {
+  const attrs = {};
+  const meter = new SpectrumMeter({ setAttribute(k, v) { attrs[k] = v; } });
+  const quiet = attrs.d;
+  const bins = Array.from({ length: 2001 }, (_, frequency) => ({ frequency, amplitude: 1 }));
+  meter.update({ getFrequencyRange: () => bins }, 0);
+  assert.notEqual(attrs.d, quiet);
+  meter.update({ getFrequencyRange: () => bins }, 500);
+  const strokes = [...attrs.d.matchAll(/M([\d.]+) (\d+)v(\d+)/g)];
+  assert.equal(strokes.length, 64);
+  for (const [, x, y, h] of strokes) {
+    assert.ok(+x > 0 && +x < 192);
+    assert.ok(+y >= 1 && +h > 0 && +y + +h <= 27);
+  }
+  meter.clear();
+  assert.equal(attrs.d, quiet);
+  meter.update({ getFrequencyRange: () => [{ frequency: 65, amplitude: .9 }] }, 501);
+  assert.equal(meter.levels.filter(Boolean).length, 1, 'no levels left over from the previous source');
+});
+
+test('a high note cannot clip the cymatics pattern at the stage edge', () => {
+  const cymatics = new CymaticsOverlay({ positionMode: 'region' });
+  cymatics.width = 360;
+  cymatics.height = 280;
+  cymatics.update(1047, 1, 'crown', 500);
+  for (const [x, y] of [[180, 8], [5, 65], [350, 50], [169, 267]]) {
+    const radius = cymatics.patternRadius(x, y);
+    assert.ok(radius > 0 && radius < Math.min(x, 360 - x, y, 280 - y));
+  }
+  assert.equal(cymatics.patternRadius(20, -20), 0);
+  cymatics.update(0, .9, 'throat', 1500);
+  assert.ok(cymatics.currentAmplitude < .01, 'broad noise does not draw a false pitched pattern');
 });
 
 test('all 336 in-range FFT bins can drive the 64-band visualization individually', () => {
-  const arc = Object.assign(Object.create(SpectrumArc.prototype), {
-    numBands: 64, audioConfig: AUDIO_CONFIG,
-  });
+  const meter = new SpectrumMeter({ setAttribute() {} });
   const binWidth = 48000 / 8192;
   const bins = Array.from({ length: 336 }, (_, i) => ({ frequency: (i + 6) * binWidth, amplitude: 0 }));
   for (const bin of bins) {
     bin.amplitude = .9;
-    const bands = arc.downsampleFrequencyData(bins);
+    const bands = meter.downsampleFrequencyData(bins);
     assert.equal(bands.filter(Boolean).length, 1, `isolated peak at ${bin.frequency} Hz`);
     assert.equal(Math.max(...bands), .9);
     bin.amplitude = 0;

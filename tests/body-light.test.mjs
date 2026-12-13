@@ -5,7 +5,6 @@ import { Ray, Vector3 } from '../js/vendor/three/three.module.min.js';
 import { BODY_POINTS, decodeBodyGeometry } from '../js/visual/Body3DRenderer.js';
 import { BodyRenderer } from '../js/visual/BodyRenderer.js';
 import { LightTrail } from '../js/visual/BodyLight.js';
-import { SpectrumArc } from '../js/visual/SpectrumArc.js';
 
 test('every projected light is inside the body and centred between the front and back faces', async () => {
   const bytes = await readFile(new URL('../assets/body3d.bin', import.meta.url));
@@ -63,22 +62,12 @@ test('motion reduction shows the level immediately and a seek removes the previo
   trail.dispose();
 });
 
-test('3D spectrum waves disappear in silence and move up for higher bands', () => {
-  const arc = Object.assign(Object.create(SpectrumArc.prototype), {
-    numBands: 64, smoothedData: Array(64).fill(0)
-  });
-  const side = x => Array.from({ length: 7 }, (_, i) => ({ x, y: 430 - 54 * i }));
-  const paths = () => arc.spectrumWaves(side(195), side(117), 320);
-  assert.deepEqual(paths(), { left: '', right: '' });
-  arc.smoothedData[3] = .8;
-  const bass = paths();
-  arc.smoothedData[3] = 0;
-  arc.smoothedData[56] = .8;
-  const high = paths();
-  const y = data => Number(data.match(/^M[\d.]+ ([\d.]+)c/)[1]);
-  assert.ok(y(high.right) < y(bass.right));
-  assert.equal(y(high.right), y(high.left));
-  assert.doesNotMatch(high.left + high.right, /NaN|undefined|Infinity/);
+test('the sound meter is in the source row and no spectrum paths flank the body', async () => {
+  const page = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(page, /class="source-status">[^]*?id="spectrumTrace"[^]*?<\/svg>\s*<\/div>/);
+  assert.doesNotMatch(page, /spectrum-arc|ambient-orb/);
+  const stage = page.slice(page.indexOf('id="bodyContainer"'), page.indexOf('class="reading"'));
+  assert.doesNotMatch(stage, /spectrum/i);
 });
 
 test('the 2D floor follows the strongest active region and settles in silence', () => {

@@ -124,6 +124,37 @@ test('HD capture uses a bounded temporary drawing buffer and immediately restore
   assert.deepEqual(calls, [4_000_000, 'draw', 'restore', 'draw']);
 });
 
+test('a fixed WebGL surface keeps its backing store through layout changes and capture', t => {
+  const previous = globalThis.window;
+  globalThis.window = { innerWidth: 393, innerHeight: 675, devicePixelRatio: 3 };
+  t.after(() => { globalThis.window = previous; });
+  const box = { width: 360, height: 270 };
+  const canvas = {};
+  const allocations = [];
+  const scene = Object.assign(Object.create(Body3DRenderer.prototype), {
+    fixedSurface: true, active: true,
+    container: { getBoundingClientRect: () => box },
+    renderer: {
+      domElement: canvas, setViewport() {},
+      setDrawingBufferSize(w, h, ratio) {
+        canvas.width = Math.floor(w * ratio);
+        canvas.height = Math.floor(h * ratio);
+        allocations.push([canvas.width, canvas.height]);
+      },
+    },
+    camera: { position: {}, updateProjectionMatrix() {}, updateMatrixWorld() {} },
+    draw() {},
+  });
+  scene.resize();
+  for (const [width, height] of [[360, 370], [360, 295], [388, 330]]) {
+    Object.assign(box, { width, height });
+    scene.resize();
+    assert.equal(scene.camera.aspect, width / height);
+    assert.equal(scene.captureCanvas(4), canvas);
+  }
+  assert.deepEqual(allocations, [[786, 1350]]);
+});
+
 test('portrait PNG exports keep side labels inside the image without shrinking 3D', () => {
   for (const [width, height] of [[320, 568], [390, 844], [768, 1024]]) {
     const stage = { width: width - 32, height: height * .42 };

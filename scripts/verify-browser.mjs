@@ -38,10 +38,17 @@ try {
   await page.reload();
   await ready();
   await page.waitForFunction(() => window.resonanceApp.bodyRenderer.mode === '3d');
+  const checkLake = async name => {
+    const lake = page.locator('#lakeImage');
+    await lake.evaluate(image => image.decode());
+    assert.ok(await lake.evaluate((image, file) => image.currentSrc.endsWith(file), name));
+  };
+  await checkLake('lake-wide.webp');
   await click('#demoBtn');
   await page.waitForFunction(() => window.resonanceApp.isRunning);
   await click('#recordBtn');
   await note('C2');
+  await page.waitForFunction(() => Number(document.querySelector('#spectrumTrace').getAttribute('opacity')) > .38);
   await page.waitForFunction(() => {
     const scene = window.resonanceApp.bodyRenderer.three;
     return scene.trail.data[3] > 0 && scene.trail.data[3] === scene.trail.data[51]
@@ -63,6 +70,7 @@ try {
   await page.waitForFunction(() => window.resonanceApp.bodyRenderer.three.trail.data.every(v => !v));
   await page.setViewportSize({ width: 390, height: 844 });
   await click('#body2dBtn');
+  await checkLake('lake-portrait.webp');
   await page.locator('#fileSeek').evaluate(input => {
     input.value = '6.1';
     input.dispatchEvent(new Event('input'));
@@ -90,7 +98,7 @@ try {
   await page.keyboard.press('Escape');
   await click('#mainBtn');
   assert.deepEqual(errors, []);
-  console.log('Offline demo, seven notes, side view, both floor effects, recording, JSON, replay, seek, PNG, microphone simulation and focus passed.');
+  console.log('Both offline lake images, spectrum meter, seven notes, side view, both floor effects, recording, JSON, replay, seek, PNG, simulated microphone and focus passed.');
 } finally {
   await browser.close();
 }

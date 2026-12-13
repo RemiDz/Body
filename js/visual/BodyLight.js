@@ -112,13 +112,16 @@ export const bodyFragment = signal + `
     // Fine curved contour lines follow the actual torso and limbs.
     float layers = contour(48.0 * (y + 0.37 * localPosition.z
                       - 0.033 * cos(11.0 * localPosition.x + 3.0 * y)));
-    vec3 base = mix(vec3(0.055, 0.072, 0.135), vec3(0.062, 0.056, 0.12), lightMode);
+    vec3 base = mix(vec3(0.035, 0.049, 0.095), vec3(0.062, 0.056, 0.12), lightMode);
     vec3 silver = mix(vec3(0.53, 0.68, 1.0), vec3(0.055, 0.061, 0.16), lightMode);
     vec3 gold = mix(vec3(1.0, 0.78, 0.54), vec3(0.21, 0.13, 0.10), lightMode);
     vec3 edge = mix(silver, gold, key);
-    vec3 colour = base + edge * (0.64 * rim + 0.09 * layers + 0.57 * edgeLight)
+    vec3 colour = base + edge * (0.64 * rim + 0.053 * layers + 0.57 * edgeLight)
                        + gold * (0.115 * key * key);
-    float alpha = 0.19 + 0.42 * rim + 0.20 * edgeLight + 0.058 * layers + 0.10 * key;
+    // Give the limbs enough substance to occlude the distant ridgeline.
+    float opacity = 0.35 + 0.18 * (1.0 - smoothstep(-0.25, 0.12, y));
+    float alpha = mix(opacity, 0.19, lightMode) + 0.39 * rim
+                + 0.20 * edgeLight + 0.035 * layers + 0.10 * key;
 
     // Integrate soft ellipsoidal lights along the viewing ray. Their centres
     // are inside the mesh, and only fragments on the silhouette receive light.
@@ -187,24 +190,33 @@ export const floorFragment = signal + `
   void main() {
     float r = length(plane);
     float aa = max(fwidth(r), 0.0001);
-    float ring = 1.0 - smoothstep(0.001, 0.001 + aa, abs(r - 0.405));
-    float interior = 1.0 - smoothstep(0.26, 0.435, r);
+    // The projected water surface has no hard rim. Attenuate fine detail
+    // near the horizon and break the reflected light into shallow ripples.
+    float interior = 1.0 - smoothstep(0.28, 0.464, r);
     float feet = length(vec2(abs(plane.x) - 0.135, (plane.y + 0.03) * 0.64));
-    float contact = exp(-85.0 * feet * feet);
+    float contact = exp(-105.0 * feet * feet);
+    float time = seconds * motion;
+    float surface = sin(plane.x * 32.0 + plane.y * 150.0 - time * 1.6)
+                  * sin(plane.y * 88.0 + plane.x * 21.0 + time * 1.2);
+    float detail = 1.0 - smoothstep(0.014, 0.043, aa);
+    float rippleRadius = r + surface * 0.009 * detail;
+    float rim = 1.0 - smoothstep(0.0002, aa + 0.004, abs(rippleRadius - 0.399));
     float delay = 0.4 + 0.48 * max(0.0, (r - 0.10) / 0.31);
     vec4 echo = signalAt(min(delay, 1.0));
     vec4 onset = signalAt(0.0);
     float crest = pow(wave(delay), 7.0);
-    float fringe = 0.5 + 0.5 * cos(61.0 * delay - 16.0 * seconds);
+    float fringe = 0.5 + 0.5 * cos(76.0 * rippleRadius - 13.0 * time);
     float ripples = motion * pow(fringe, 5.0) * smoothstep(0.10, 0.17, r);
-    float halo = echo.a * (0.14 + 0.5 * crest + 0.42 * ripples + 0.44 * contact) * interior;
-    float direct = onset.a * (0.22 * contact + 0.58 * ring);
+    float sparkle = 1.0 + 0.48 * surface * detail;
+    float halo = echo.a * (0.09 + 0.25 * crest + 0.38 * ripples + 0.34 * contact) * sparkle;
+    float direct = onset.a * (0.28 * contact + 0.18 * rim);
     float shine = halo + direct;
-    vec3 neutral = mix(vec3(0.54, 0.53, 0.66), vec3(0.14, 0.13, 0.18), lightMode);
+    vec3 neutral = mix(vec3(0.68, 0.68, 0.84), vec3(0.14, 0.13, 0.18), lightMode);
     vec3 tint = (echo.rgb * halo + onset.rgb * direct) / max(shine, 0.0001);
-    vec3 colour = mix(neutral, tint * (1.0 - 0.58 * lightMode), smoothstep(0.0, 0.16, shine));
-    float alpha = ring * 0.42 + contact * 0.14 + interior * 0.027 + shine;
-    gl_FragColor = vec4(colour, min(alpha, 0.91));
+    vec3 lit = mix(tint * (1.0 - 0.62 * lightMode), neutral, 0.12 + 0.26 * contact);
+    vec3 colour = mix(neutral, lit, smoothstep(0.0, 0.12, shine));
+    float alpha = interior * (rim * 0.31 + contact * 0.22 + 0.026 + shine);
+    gl_FragColor = vec4(colour, min(alpha, 0.85));
     #include <colorspace_fragment>
   }
 `;

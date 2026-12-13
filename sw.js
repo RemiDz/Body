@@ -6,7 +6,7 @@
 // Bump together with the version shown in index.html on each release
 const scopePath = new URL(self.registration.scope).pathname;
 const CACHE_PREFIX = scopePath === '/' ? 'resonance-v' : 'sonolux-' + scopePath + '-v';
-const CACHE_NAME = CACHE_PREFIX + '1.9.1';
+const CACHE_NAME = CACHE_PREFIX + '1.9.2';
 
 // Network-first: a slow network falls back to the cache after this long
 const NETWORK_TIMEOUT_MS = 3000;
@@ -35,12 +35,11 @@ const ASSETS = [
   'js/vendor/three/three.core.min.js',
   'js/visual/GlowEngine.js',
   'js/visual/ParticleSystem.js',
-  'js/visual/AmbientEffects.js',
   'js/visual/HarmonicCascade.js',
   'js/visual/CymaticsOverlay.js',
   'js/visual/HarmonicLines.js',
   'js/visual/ResonanceRings.js',
-  'js/visual/SpectrumArc.js',
+  'js/visual/SpectrumMeter.js',
   'js/ui/FrequencyDisplay.js',
   'js/ui/Controls.js',
   'js/ui/Calibration.js',
@@ -59,6 +58,8 @@ const ASSETS = [
   'js/utils/ThemeManager.js',
   'assets/body.svg',
   'assets/body3d.bin',
+  'assets/lake-portrait.webp',
+  'assets/lake-wide.webp',
   'assets/icon.svg'
 ].map(toScopeUrl);
 

@@ -20,13 +20,10 @@
 </head>
 <body>
     <main class="app-container is-welcome" id="app">
-        <!-- Ambient Background -->
-        <div class="ambient-bg" aria-hidden="true">
-            <div class="ambient-orb orb-1"></div>
-            <div class="ambient-orb orb-2"></div>
-            <div class="ambient-orb orb-3"></div>
-            <div class="vignette"></div>
-        </div>
+        <picture class="lake-scene" aria-hidden="true">
+            <source media="(min-aspect-ratio: 9/10)" srcset="assets/lake-wide.webp">
+            <img id="lakeImage" src="assets/lake-portrait.webp" alt="" fetchpriority="high">
+        </picture>
 
         <header class="masthead">
             <h1 class="brand">
@@ -93,9 +90,6 @@
             <!-- Body SVG will be injected here -->
             <div class="body-wrapper" id="bodyWrapper"></div>
 
-            <!-- Spectrum Arc Overlay (lowest z-index) -->
-            <svg id="spectrum-arc" class="overlay-svg"></svg>
-
             <!-- Harmonic Lines Overlay -->
             <svg id="harmonic-lines" class="overlay-svg"></svg>
 
@@ -109,6 +103,9 @@
         <div class="reading">
             <div class="source-status">
                 <span class="status-indicator" id="statusIndicator" role="status">Ready</span>
+                <svg class="spectrum-meter" viewBox="0 0 192 28" aria-hidden="true" focusable="false">
+                    <path id="spectrumTrace" />
+                </svg>
             </div>
             <div class="frequency-display" id="frequencyDisplay">
                 <div class="freq-value" id="freqValue"><span class="freq-number">—</span> <span class="freq-unit">Hz</span></div>
@@ -232,7 +229,7 @@
                     <button class="btn" id="instrumentGuideBtn" aria-haspopup="dialog"><svg class="icon icon-guide" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-3-2-7-2-10-1v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg>Instrument guide</button>
                     <button class="btn" id="audioFileBtn"><svg class="icon icon-file" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/></svg>Open audio file</button>
                 </div>
-                <p class="settings-info">Sonolux v1.9.1 · An artistic interpretation of the seven chakras</p>
+                <p class="settings-info">Sonolux v1.9.2 · An artistic interpretation of the seven chakras</p>
             </div>
         </dialog>
 

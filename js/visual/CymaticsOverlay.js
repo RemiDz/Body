@@ -1,9 +1,5 @@
-/**
- * Cymatics Overlay Visualization - FIXED VERSION
- * Renders beautiful circular mandala patterns inspired by cymatics
- * Uses polar coordinates for smooth, organic shapes
- */
-
+// A small cymatic rosette for the current pitch. The host canvas is
+// transparent and every contour fits inside its available drawing area.
 import { motionPreference, resizeCanvas, watchCanvas } from './Effects.js';
 import { FREQUENCY_REGIONS } from '../config.js';
 import { lerp, clamp } from '../utils/math.js';
@@ -14,17 +10,15 @@ export class CymaticsOverlay {
     this.ctx = null;
     this.enabled = true;
     
-    // Configuration - much smaller and subtler
     this.config = {
-      baseSize: 80,              // Much smaller base size
-      maxSize: 120,              // Maximum size with amplitude
-      lineWidth: 1,
-      glowBlur: 6,
-      rotationSpeed: 0.0003,     // Slower rotation
+      baseSize: 36,
+      maxSize: 72,
+      lineWidth: 0.8,
+      rotationSpeed: 0.00022,
       morphSpeed: 0.001,
-      breathSpeed: 0.003,        // Breathing animation
-      opacity: 0.5,              // More subtle
-      positionMode: 'bottom',    // 'bottom', 'center', 'region'
+      breathSpeed: 0.003,
+      opacity: 0.46,
+      positionMode: 'bottom',
       ...options
     };
     
@@ -73,17 +67,7 @@ export class CymaticsOverlay {
     
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'cymatics-overlay-canvas';
-    this.canvas.style.cssText = `
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-      z-index: 5;
-      opacity: 0.7;
-    `;
-    
+    this.canvas.setAttribute('aria-hidden', 'true');
     container.appendChild(this.canvas);
     
     this.ctx = this.canvas.getContext('2d');
@@ -101,7 +85,7 @@ export class CymaticsOverlay {
     
     // Smooth transitions
     this.targetFrequency = frequency || 0;
-    this.targetAmplitude = amplitude || 0;
+    this.targetAmplitude = this.targetFrequency > 0 ? amplitude || 0 : 0;
     
     const frames = Math.max(0, deltaTime) * .06;
     this.currentFrequency = lerp(this.currentFrequency, this.targetFrequency, 1 - .92 ** frames);
@@ -143,120 +127,52 @@ export class CymaticsOverlay {
     this.hasInk = visible;
     if (!visible) return;
     
-    // Calculate pattern parameters
-    const params = this.getPatternParams(this.currentFrequency);
-    
-    // Calculate size with breathing effect
-    const breathScale = 1 + Math.sin(this.breathPhase) * 0.1 * this.currentAmplitude;
-    const baseSize = lerp(this.config.baseSize, this.config.maxSize, this.currentAmplitude);
-    const size = Math.min(baseSize * breathScale, this.width * .42, this.height * .22);
-    
-    // Get center position
     const cx = this.position.x * this.width;
     const cy = this.position.y * this.height;
-    
-    // Draw the mandala pattern
-    this.drawMandala(cx, cy, size, params);
+    const radius = this.patternRadius(cx, cy);
+    if (radius < 4) return;
+
+    const pitch = clamp((this.currentFrequency - 30) / 1170, 0, 1);
+    const petals = 4 + Math.floor(8 * pitch);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(this.rotation);
+    ctx.lineWidth = this.config.lineWidth;
+    ctx.globalAlpha = this.config.opacity * this.currentAmplitude;
+    ctx.strokeStyle = this.currentColor;
+    this.drawFlower(radius, petals);
+    ctx.rotate(Math.PI / petals);
+    ctx.globalAlpha *= .75;
+    ctx.strokeStyle = '#fff6db';
+    this.drawFlower(radius * .72, petals);
+    ctx.restore();
   }
-  
-  /**
-   * Convert frequency to pattern parameters
-   */
-  getPatternParams(frequency) {
-    // Normalize frequency to 0-1 range
-    const normalized = clamp((frequency - 30) / (1200 - 30), 0, 1);
-    
-    // Pattern complexity increases with frequency
-    // Low freq: 3-4 petals, simple
-    // High freq: 8-12 petals, complex
-    const basePetals = Math.floor(3 + normalized * 9);
-    
-    // Add subtle variation with morph phase
-    const petalVariation = Math.sin(this.morphPhase) * 0.5;
-    
-    return {
-      petals: basePetals,
-      layers: Math.floor(2 + normalized * 3),      // 2-5 concentric layers
-      complexity: normalized,
-      innerRadius: 0.2 + normalized * 0.1,         // Inner hole size
-      petalDepth: 0.3 + normalized * 0.3,          // How deep petals go
-      waviness: petalVariation,
-      secondaryPetals: basePetals * 2              // Secondary pattern
-    };
+
+  patternRadius(x, y) {
+    // Scale to the projected body, especially when zoomed out. A compact
+    // pattern at the head avoids stray loops beside the ears and shoulders.
+    const span = Math.abs(this.regionPositions.root.y - this.regionPositions.crown.y) * this.height;
+    const head = ['throat', 'thirdEye', 'crown'].includes(this.currentRegion);
+    const limit = this.config.positionMode === 'region' ? span * (head ? .075 : .14) : this.height * .16;
+    const breath = 1 + Math.sin(this.breathPhase) * .06 * this.currentAmplitude;
+    const desired = lerp(this.config.baseSize, this.config.maxSize, this.currentAmplitude) * breath;
+    return Math.max(0, Math.min(limit, desired, x - 2, this.width - x - 2, y - 2, this.height - y - 2));
   }
-  
-  /**
-   * Draw a beautiful mandala pattern
-   */
-  drawMandala(cx, cy, size, params) {
-    const { petals, layers, innerRadius, petalDepth, waviness, secondaryPetals } = params;
-    
-    this.ctx.save();
-    this.ctx.translate(cx, cy);
-    this.ctx.rotate(this.rotation);
-    
-    const alpha = this.config.opacity * this.currentAmplitude;
-    
-    // Draw outer glow
-    this.ctx.globalAlpha = alpha * 0.2;
-    this.ctx.filter = `blur(${this.config.glowBlur * 2}px)`;
-    this.drawFlower(size * 1.1, petals, innerRadius, petalDepth, this.currentColor);
-    this.ctx.filter = 'none';
-    
-    // Draw main layers from outside to inside
-    for (let layer = layers; layer >= 1; layer--) {
-      const layerSize = size * (layer / layers);
-      const layerAlpha = alpha * (0.3 + (layer / layers) * 0.5);
-      const layerPetals = layer === layers ? petals : secondaryPetals;
-      
-      // Glow layer
-      this.ctx.globalAlpha = layerAlpha * 0.4;
-      this.ctx.filter = `blur(${this.config.glowBlur}px)`;
-      this.drawFlower(layerSize, layerPetals, innerRadius, petalDepth + waviness * 0.1, this.currentColor);
-      
-      // Core layer
-      this.ctx.filter = 'none';
-      this.ctx.globalAlpha = layerAlpha * 0.8;
-      this.drawFlower(layerSize, layerPetals, innerRadius, petalDepth + waviness * 0.1, this.currentColor);
-    }
-    
-    this.ctx.restore();
-  }
-  
-  /**
-   * Draw a flower/petal pattern using polar coordinates
-   */
-  drawFlower(radius, petals, innerRatio, depth, color) {
-    this.ctx.strokeStyle = color;
-    this.ctx.lineWidth = this.config.lineWidth;
+
+  drawFlower(radius, petals) {
+    const points = petals * 16;
+    const core = .58 + Math.sin(this.morphPhase) * .06;
     this.ctx.beginPath();
-    
-    const points = petals * 20; // Smooth curve
-    const innerRadius = radius * innerRatio;
-    const petalAmplitude = radius * depth;
-    
-    for (let i = 0; i <= points; i++) {
-      const angle = (i / points) * Math.PI * 2;
-      
-      // Create petal shape using sine waves
-      // r = innerRadius + amplitude * |sin(petals * angle / 2)|
-      const petalWave = Math.pow(Math.abs(Math.sin(petals * angle / 2)), 0.8);
-      const r = innerRadius + petalAmplitude * petalWave;
-      
-      const x = Math.cos(angle) * r;
-      const y = Math.sin(angle) * r;
-      
-      if (i === 0) {
-        this.ctx.moveTo(x, y);
-      } else {
-        this.ctx.lineTo(x, y);
-      }
+    for (let i = 0; i < points; i++) {
+      const angle = i * 2 * Math.PI / points;
+      const r = radius * (core + (1 - core) * Math.cos(angle * petals));
+      this.ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
     }
-    
     this.ctx.closePath();
     this.ctx.stroke();
   }
-  
+
   /**
    * Set position mode
    */

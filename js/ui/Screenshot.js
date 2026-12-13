@@ -49,6 +49,32 @@ export class Screenshot {
       height * (landscape ? .92 : .69) / stage.height);
   }
 
+  static drawLake(ctx, image, width, height, landscape, light, base) {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, width, height);
+    if (!image?.complete || !image.naturalWidth) return;
+
+    // Use the responsive source already decoded by the page. Anchor the
+    // waterline as the image is cropped to cover the exported composition.
+    const cover = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+    const w = image.naturalWidth * cover, h = image.naturalHeight * cover;
+    const horizon = image.naturalWidth > image.naturalHeight ? .74 : .68;
+    ctx.save();
+    ctx.globalAlpha = light ? .24 : .74;
+    ctx.drawImage(image, (width - w) / 2, (height - h) * horizon, w, h);
+    ctx.globalAlpha = 1;
+    // The exported title and pitch sit on the left in landscape, below the
+    // body in portrait. Keep the sky and mountains visible around the body.
+    const shade = landscape ? ctx.createLinearGradient(0, 0, width, 0)
+      : ctx.createLinearGradient(0, height, 0, 0);
+    shade.addColorStop(0, base);
+    shade.addColorStop(landscape ? .4 : .16, base + '9c');
+    shade.addColorStop(landscape ? .65 : .35, base + '00');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
   static async createCanvas(bodyRenderer) {
     const app = document.getElementById('app');
     const stage = document.getElementById('bodyContainer')?.getBoundingClientRect();
@@ -81,11 +107,8 @@ export class Screenshot {
 
     // Use the live palette and body orientation, excluding the controls,
     // microphone status and any private filename from the shared image.
-    const background = ctx.createRadialGradient(cx, cy, 0, cx, cy, unit * .7);
-    background.addColorStop(0, token('bg-surface'));
-    background.addColorStop(1, token('bg-deep'));
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, width, height);
+    this.drawLake(ctx, document.getElementById('lakeImage'), width, height, landscape,
+      document.body.classList.contains('light-theme'), token('bg-deep'));
 
     ctx.save();
     ctx.translate(cx - stage.width * fit / 2, cy - stage.height * fit / 2);
